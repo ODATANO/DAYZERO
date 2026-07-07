@@ -1,0 +1,16 @@
+name = "odatano/daypass_predicate_policy"
+version = "0.1.0"
+compiler = "v1.1.21"
+plutus = "v3"
+license = "Apache-2.0"
+description = "DAYPASS predicate-attestation minting policy: on-chain Groth16 BLS12-381 verification, VK applied as script params"
+
+[repository]
+user = "ODATANO"
+project = "DAYZERO"
+platform = "github"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v2.2.0"
+source = "github"

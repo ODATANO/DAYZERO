@@ -1,0 +1,155 @@
+// Builds the DAYPASS validator registry: the Aiken daypass_predicate
+// validator with a verification key applied as script params, one entry per
+// operator. The result is what the sidecar's /validator endpoint serves
+// (DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS).
+//
+// Two modes:
+//   default  -> dev VK (deterministic, PUBLIC toxic waste, forgeable proofs)
+//               -> artifacts/daypass-validator-registry.dev.json
+//   --crs    -> runs a FRESH point-based setup per operator (setupGroth16,
+//               toxic waste generated and discarded in-process), writes the
+//               secret-free proving keys to
+//               artifacts/daypass-groth16-setup.<op>.json and the registry to
+//               artifacts/daypass-validator-registry.crs.json.
+//               EVERY --crs run produces NEW verification keys and therefore
+//               NEW on-chain policyIds: treat the generated artifacts like
+//               the Java sidecar's data/*.bin (losing or regenerating them
+//               silently changes the policy consumers must trust).
+//
+// Steps per operator:
+//   1. obtain the VK (dev artifacts, or fresh setupGroth16 in --crs mode)
+//   2. apply alpha/beta/gamma/delta/ic to the blueprint via
+//      `aiken blueprint apply` (5 sequential applications)
+//   3. read the applied compiledCode + hash, cross-check the hash
+//      independently (blake2b-224 over 0x03 || script bytes, the Plutus V3
+//      script-hash rule ODATANO's DeriveScriptAddress follows)
+//
+// Usage: node --import tsx scripts/build-daypass-validator-registry.mjs [--crs]
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { blake2b } from '@noble/hashes/blake2';
+import { buildDaypassPredicateCircuit, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
+import { daypassValidatorRegistryFromJson } from '../src/daypass/validator-artifact';
+import { setupGroth16, provingKeyToJson } from '../src/groth16/crs';
+import { verificationKeyToCompressed } from '../src/groth16/verify';
+
+const crsMode = process.argv.includes('--crs');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const contractDir = join(root, 'contracts/daypass-predicate-policy');
+const artifactsDir = join(root, 'artifacts');
+const outPath = join(artifactsDir, `daypass-validator-registry.${crsMode ? 'crs' : 'dev'}.json`);
+
+function aiken(args, cwd = contractDir) {
+  return execFileSync('aiken', args, { cwd, encoding: 'utf8' });
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** CBOR bytestring (definite length) as PlutusData, hex in/out. */
+function cborBytes(hex) {
+  const len = hex.length / 2;
+  if (len < 24) return (0x40 + len).toString(16).padStart(2, '0') + hex;
+  if (len < 256) return '58' + len.toString(16).padStart(2, '0') + hex;
+  throw new Error(`bytestring too long: ${len}`);
+}
+
+/** CBOR definite-length list of pre-encoded items. */
+function cborList(items) {
+  if (items.length >= 24) throw new Error('list too long for definite head');
+  return (0x80 + items.length).toString(16).padStart(2, '0') + items.join('');
+}
+
+/** Plutus V3 script hash: blake2b-224 over 0x03 || CBOR-wrapped script. */
+function plutusV3ScriptHash(compiledCodeHex) {
+  const script = hexToBytes(compiledCodeHex);
+  const input = new Uint8Array(1 + script.length);
+  input[0] = 0x03;
+  input.set(script, 1);
+  return bytesToHex(blake2b(input, { dkLen: 28 }));
+}
+
+console.log('building blueprint...');
+aiken(['build']);
+
+mkdirSync(artifactsDir, { recursive: true });
+
+function verificationKeyFor(op) {
+  if (!crsMode) return daypassPredicateDevArtifacts(op).verificationKeyHex;
+  console.log(`${op}: running fresh CRS setup (this takes ~30-60s)...`);
+  const circuit = buildDaypassPredicateCircuit(op);
+  const { provingKey, verificationKey } = setupGroth16(circuit.r1cs);
+  const vkHex = verificationKeyToCompressed(verificationKey);
+  const setupPath = daypassSetupArtifactPath(artifactsDir, op);
+  writeFileSync(setupPath, JSON.stringify({
+    kind: 'daypass-groth16-setup',
+    version: 1,
+    op,
+    provingKey: provingKeyToJson(provingKey),
+    verificationKey: vkHex,
+  }));
+  console.log(`${op}: wrote ${setupPath} (secret-free proving key)`);
+  return vkHex;
+}
+
+const validators = [];
+for (const op of ['lessOrEqual', 'greaterOrEqual']) {
+  const vk = verificationKeyFor(op);
+  const params = [
+    cborBytes(vk.alpha),
+    cborBytes(vk.beta),
+    cborBytes(vk.gamma),
+    cborBytes(vk.delta),
+    cborList(vk.ic.map(cborBytes)),
+  ];
+
+  let blueprint = join(contractDir, 'plutus.json');
+  for (const [i, param] of params.entries()) {
+    const next = join(contractDir, `build/apply-${op}-${i}.json`);
+    aiken([
+      'blueprint', 'apply',
+      '-i', blueprint,
+      '-o', next,
+      '-m', 'daypass_predicate',
+      '-v', 'daypass_predicate',
+      param,
+    ]);
+    blueprint = next;
+  }
+
+  const applied = JSON.parse(readFileSync(blueprint, 'utf8'));
+  const validator = applied.validators.find((v) => v.title === 'daypass_predicate.daypass_predicate.mint');
+  if (!validator) throw new Error('applied blueprint is missing the mint validator');
+  if (validator.parameters?.length) throw new Error('validator still has unapplied parameters');
+
+  const computedHash = plutusV3ScriptHash(validator.compiledCode);
+  if (computedHash !== validator.hash) {
+    throw new Error(`script hash mismatch for ${op}: blueprint ${validator.hash}, computed ${computedHash}`);
+  }
+
+  validators.push({
+    kind: 'daypass-validator-artifact',
+    version: 1,
+    op,
+    cborHex: validator.compiledCode,
+    scriptHash: validator.hash,
+    vk,
+  });
+  console.log(`${op}: policyId ${validator.hash} (${validator.compiledCode.length / 2} bytes, hash cross-checked)`);
+}
+
+const registry = { kind: 'daypass-validator-registry', version: 1, validators };
+daypassValidatorRegistryFromJson(registry); // throws if malformed
+
+mkdirSync(artifactsDir, { recursive: true });
+writeFileSync(outPath, JSON.stringify(registry, null, 2) + '\n');
+console.log(`wrote ${outPath}`);

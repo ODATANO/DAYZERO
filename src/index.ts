@@ -1,0 +1,182 @@
+export {
+  poseidonHash,
+  poseidonHashN,
+  poseidonMerkleRoot,
+  type PoseidonParams,
+} from './poseidon/poseidon';
+export {
+  buildPoseidonFieldTree,
+  type PoseidonFieldTreeConfig,
+  type PoseidonFieldTreeValue,
+  type PoseidonFieldTreeValues,
+  type PoseidonFieldProof,
+  type PoseidonFieldTree,
+} from './poseidon/field-tree';
+export { POSEIDON_BLS12_381_T3, BLS12_381_FR } from './poseidon/params-bls12-381-t3';
+export {
+  verifyGroth16,
+  publicInputCommitment,
+  verificationKeyFromCompressed,
+  verificationKeyToCompressed,
+  proofFromCompressed,
+  proofToCompressed,
+  type VerificationKey,
+  type VerificationKeyHex,
+  type Proof,
+  type ProofHex,
+} from './groth16/verify';
+export {
+  r1csToJson,
+  r1csFromJson,
+  groth16DevProvingKeyToJson,
+  groth16DevProvingKeyFromJson,
+  groth16DevSetupToJson,
+  groth16DevSetupFromJson,
+  type DecimalString,
+  type LinearTermJson,
+  type R1CSConstraintJson,
+  type R1CSJson,
+  type Groth16DevToxicWasteJson,
+  type Groth16DevProvingKeyJson,
+  type Groth16DevSetupJson,
+} from './groth16/artifacts';
+export {
+  setupGroth16Dev,
+  proveGroth16Dev,
+  publicInputsFromWitness,
+  assertWitnessSatisfies,
+  evalR1CSConstraint,
+  type Groth16DevToxicWaste,
+  type Groth16DevProvingKey,
+  type Groth16DevSetup,
+  type Groth16DevProofResult,
+} from './groth16/prove';
+export {
+  setupGroth16,
+  proveGroth16,
+  createGroth16Prover,
+  provingKeyToJson,
+  provingKeyFromJson,
+  randomFr,
+  type Groth16ProvingKey,
+  type Groth16ProvingKeyJson,
+  type Groth16Prover,
+  type Groth16Setup,
+  type Groth16ProofResult,
+} from './groth16/crs';
+export {
+  fft,
+  ifft,
+  fftInPlace,
+  cosetEvaluations,
+  rootOfUnity,
+  powFr,
+  FR_GENERATOR,
+  FR_TWO_ADICITY,
+} from './groth16/fft';
+export {
+  createGroth16WorkerProver,
+  type Groth16WorkerProver,
+  type Groth16WorkerProverOptions,
+} from './groth16/worker-prover';
+export {
+  CircuitBuilder,
+  type CircuitWireKind,
+  type CircuitWire,
+  type LinearInput,
+} from './groth16/circuit-builder';
+export {
+  poseidonHashGadget,
+  poseidonMerkleRootGadget,
+  type PoseidonGadgetOptions,
+} from './groth16/gadgets/poseidon';
+export {
+  buildFieldThresholdPredicateCircuit,
+  evaluateFieldThresholdPredicate,
+  normalizeFieldThresholdOperator,
+  type FieldThresholdOperator,
+  type FieldThresholdScalar,
+  type FieldThresholdPredicateConfig,
+  type FieldThresholdPredicateWitnessInput,
+  type FieldThresholdPredicateCircuit,
+} from './groth16/predicates/field-threshold';
+export {
+  modFr,
+  invFr,
+  evalLinearCombination,
+  assertR1CSShape,
+  assertSatisfiedR1CS,
+  lagrangeEvaluationsAt,
+  type LinearTerm,
+  type LinearCombination,
+  type R1CSConstraint,
+  type R1CS,
+} from './groth16/r1cs';
+export {
+  G1,
+  G2,
+  FR_ORDER,
+  g1FromCompressed,
+  g2FromCompressed,
+  g1Compress,
+  g2Compress,
+  bytesToHex,
+  type G1Point,
+  type G2Point,
+} from './groth16/points';
+export {
+  DAYPASS_PROVABLE_FIELDS,
+  DAYPASS_POSEIDON_TREE_DEPTH,
+  DAYPASS_POSEIDON_LEAF_COUNT,
+  DAYPASS_MAX_SCALED_VALUE,
+  DAYPASS_POSEIDON_TREE_CONFIG,
+  buildDaypassPoseidonTree,
+  daypassFieldKeyFe,
+  daypassPoseidonRoot,
+  emptyDaypassPoseidonRoot,
+  type DaypassProvableField,
+  type DaypassScaledValue,
+  type DaypassScaledValues,
+  type DaypassPoseidonProof,
+  type DaypassPoseidonTree,
+} from './daypass/poseidon-tree';
+export {
+  buildDaypassPredicateCircuit,
+  daypassPredicateDatumJson,
+  daypassPredicateDevArtifacts,
+  daypassPredicateRedeemerJson,
+  proveDaypassPredicateDev,
+  type DaypassPredicateInput,
+  type DaypassPredicateOperator,
+  type DaypassPredicateProofResponse,
+  type DaypassPredicateDevArtifacts,
+  type PlutusDataJson,
+  type PlutusDataIntJson,
+  type PlutusDataBytesJson,
+  type PlutusDataListJson,
+  type PlutusDataConstrJson,
+} from './daypass/predicate';
+export {
+  normalizeDaypassValidatorArtifact,
+  daypassValidatorRegistryFromJson,
+  daypassValidatorFromRegistry,
+  type DaypassValidatorOperator,
+  type DaypassValidatorArtifact,
+  type DaypassValidatorRegistry,
+} from './daypass/validator-artifact';
+export {
+  daypassCommit,
+  daypassHealth,
+  daypassProve,
+  daypassValidator,
+  loadDaypassValidatorRegistry,
+  createDaypassSidecarServer,
+  startDaypassSidecar,
+  type DaypassCommitRequest,
+  type DaypassCommitResponse,
+  type DaypassHealthResponse,
+  type DaypassProveRequest,
+  type DaypassValidatorRequest,
+  type DaypassValidatorResponse,
+  type DaypassSidecarOptions,
+} from './daypass/sidecar';

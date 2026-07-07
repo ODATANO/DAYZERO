@@ -1,0 +1,61 @@
+{
+  "name": "@odatano/dayzero",
+  "version": "0.1.0",
+  "description": "Pure-TypeScript zero-knowledge toolkit for Cardano: Groth16 proving and verification plus Poseidon hashing on BLS12-381, with an Aiken on-chain verifier.",
+  "license": "Apache-2.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dayzero-daypass-sidecar": "bin/daypass-sidecar.js"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "contracts/daypass-predicate-policy/lib",
+    "contracts/daypass-predicate-policy/validators",
+    "contracts/daypass-predicate-policy/aiken.toml",
+    "contracts/daypass-predicate-policy/plutus.json",
+    "docs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ODATANO/DAYZERO.git"
+  },
+  "keywords": [
+    "cardano",
+    "zero-knowledge",
+    "groth16",
+    "poseidon",
+    "bls12-381",
+    "plutus",
+    "aiken"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/unit/**/*.test.ts\"",
+    "test:ci": "node --import tsx --test-reporter=spec --test \"test/unit/**/*.test.ts\"",
+    "test:coverage": "node -e \"require('fs').mkdirSync('coverage',{recursive:true})\" && node --import tsx --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout --test \"test/unit/**/*.test.ts\"",
+    "daypass:server": "node --import tsx src/daypass/sidecar.ts",
+    "prepublishOnly": "npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.9.0",
+    "@noble/hashes": "^1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^6.0.3"
+  }
+}

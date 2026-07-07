@@ -1,0 +1,152 @@
+name: DAYZERO Tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dayzero-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # =========================================================================
+  # Aiken: the Groth16 predicate policy must still compile, its 34 tests
+  # (incl. the fuzz suite against real dev proofs) must pass, and the
+  # committed plutus.json must match what the sources build (drift guard).
+  # A silent blueprint change re-derives every applied policyId, so this
+  # gate is load-bearing.
+  # =========================================================================
+  aiken:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Aiken
+        run: |
+          curl -sSfL https://install.aiken-lang.org | bash
+          echo "$HOME/.aiken/bin" >> $GITHUB_PATH
+          export PATH="$HOME/.aiken/bin:$PATH"
+          aikup install v1.1.21
+
+      - name: Aiken version
+        run: aiken --version
+
+      - name: aiken check
+        working-directory: contracts/daypass-predicate-policy
+        run: aiken check
+
+      - name: aiken build
+        working-directory: contracts/daypass-predicate-policy
+        run: aiken build
+
+      - name: Verify plutus.json is up to date with sources
+        working-directory: contracts/daypass-predicate-policy
+        run: |
+          if ! git diff --exit-code plutus.json; then
+            echo "::error::contracts/daypass-predicate-policy/plutus.json is out of sync with the Aiken sources."
+            echo "Run 'aiken build' in contracts/daypass-predicate-policy/ and commit the updated plutus.json."
+            exit 1
+          fi
+
+  # =========================================================================
+  # Node: type check, the unit suite (poseidon fixtures, circuit builder,
+  # CRS setup/prover incl. the worker-pool prover, verifier), and a build of
+  # the publishable dist.
+  # =========================================================================
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.x, 24.x]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Run unit tests with coverage
+        env:
+          NODE_ENV: test
+        run: npm run test:coverage
+
+      - name: Build dist
+        run: npm run build
+
+      - name: Upload coverage to Codecov
+        if: matrix.node-version == '22.x'
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./coverage/lcov.info
+          flags: node-${{ matrix.node-version }}
+          name: node-${{ matrix.node-version }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  # =========================================================================
+  # Artifacts: the validator registries are deployment trust roots (VK bound
+  # to the on-chain policyId via the script hash). Catch a malformed or
+  # tampered registry before a sidecar serves it: every entry must parse
+  # through the repo's own normalizer AND its cborHex must hash to the
+  # declared policyId.
+  # =========================================================================
+  registries:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate validator registries
+        run: |
+          node --import tsx -e '
+            const { readFileSync } = require("node:fs");
+            const { blake2b } = require("@noble/hashes/blake2");
+            const { daypassValidatorRegistryFromJson } = require("./src/daypass/validator-artifact");
+            const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+            const bytes = (h) => Uint8Array.from(h.match(/../g).map((x) => parseInt(x, 16)));
+            let checked = 0;
+            for (const file of ["artifacts/daypass-validator-registry.crs.json", "artifacts/daypass-validator-registry.dev.json"]) {
+              const registry = daypassValidatorRegistryFromJson(JSON.parse(readFileSync(file, "utf8")));
+              for (const v of registry.validators) {
+                const script = bytes(v.cborHex);
+                const input = new Uint8Array(1 + script.length);
+                input[0] = 0x03;
+                input.set(script, 1);
+                const computed = hex(blake2b(input, { dkLen: 28 }));
+                if (computed !== v.scriptHash) {
+                  console.error(`::error::${file} ${v.op}: cborHex hashes to ${computed}, registry says ${v.scriptHash}`);
+                  process.exit(1);
+                }
+                checked++;
+              }
+              console.log(`${file}: ok`);
+            }
+            console.log(`${checked} validator artifacts verified`);
+          '

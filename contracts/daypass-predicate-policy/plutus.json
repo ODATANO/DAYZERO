@@ -1,0 +1,134 @@
+{
+  "preamble": {
+    "title": "odatano/daypass_predicate_policy",
+    "description": "DAYPASS predicate-attestation minting policy: on-chain Groth16 BLS12-381 verification, VK applied as script params",
+    "version": "0.1.0",
+    "plutusVersion": "v3",
+    "compiler": {
+      "name": "Aiken",
+      "version": "v1.1.21+42babe5"
+    },
+    "license": "Apache-2.0"
+  },
+  "validators": [
+    {
+      "title": "daypass_predicate.daypass_predicate.mint",
+      "redeemer": {
+        "title": "redeemer",
+        "schema": {
+          "$ref": "#/definitions/daypass~1predicate~1Groth16Proof"
+        }
+      },
+      "parameters": [
+        {
+          "title": "vk_alpha",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_beta",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_gamma",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_delta",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_ic",
+          "schema": {
+            "$ref": "#/definitions/List<ByteArray>"
+          }
+        }
+      ],
+      "compiledCode": "59038c0101002222229800aba2aba1aba0aab9faab9eaab9dab9a9bae0069bae0059bae0049bae0039bac00248888888888896600264653001300d00198069807000cc0340092225980099b8748000c030dd500144c96600266e1d2000300d3754009132323298009bae30140019bae30140039bae301400248896600260300091980092cc004cdc39b8d00148300062b3001980099b8f0014895fc00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a50a51404d1325980099b8f378200200510018b2028378400316404d16404d25980099b87371a0029030456600330013371e00291130c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a50a51404d1325980099b8f377400200510018b2028377600316404d16404d23018301930190019b8748009222232332259800980f800c56600260086eb4c06cc078006264b30013370e9002180d9baa0018991919800800801112cc004006264b300130240018acc004c024dd69811800c4cde319bc53378860166eb8c08cc080dd500b18061bae302330243020375402c66f10ddb980580e980600e19bc5337893001300b375c6046033004981200ca00e300c01b3378860166eb8c028c080dd500b180600d4528203c8b20423023302330230038991980180198120011bad302200140806eb0c07cc070dd5000c5901a1802980d9baa301e3758600a60366ea803e2c80ca2c80e0c004004c966002600660326ea8006297adef6c6089bab301d301a375400280c0c8cc004004dd5980e980f180f180f180f180d1baa00e2259800800c5300103d87a8000899192cc004cdc8808000c56600266e3c040006266e9520003301f301d0024bd7045300103d87a8000406d1330040043021003406c6eb8c06c004c07800501c11112cc00400a2b30010018801c5901d44c966002b3001337129000000c4cdc4000a4105010101c1fffffffff7bfcbff7f0349f79d550177d1091161cf330753bf9d534d3bdb7c1d14a080da3300100599bb60043377000260106eb8c08000a60420073021002401516406c6eb4c07c00901d22c80a860280026026002601c6ea80122c8060dd7180818069baa0028b2016180680098041baa00d8a4d1365640181",
+      "hash": "f18108d325e2d21bc2913a4b3566b080118446259e7a1ce005ca8e60"
+    },
+    {
+      "title": "daypass_predicate.daypass_predicate.else",
+      "redeemer": {
+        "schema": {}
+      },
+      "parameters": [
+        {
+          "title": "vk_alpha",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_beta",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_gamma",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_delta",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        },
+        {
+          "title": "vk_ic",
+          "schema": {
+            "$ref": "#/definitions/List<ByteArray>"
+          }
+        }
+      ],
+      "compiledCode": "59038c0101002222229800aba2aba1aba0aab9faab9eaab9dab9a9bae0069bae0059bae0049bae0039bac00248888888888896600264653001300d00198069807000cc0340092225980099b8748000c030dd500144c96600266e1d2000300d3754009132323298009bae30140019bae30140039bae301400248896600260300091980092cc004cdc39b8d00148300062b3001980099b8f0014895fc00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a50a51404d1325980099b8f378200200510018b2028378400316404d16404d25980099b87371a0029030456600330013371e00291130c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a50a51404d1325980099b8f377400200510018b2028377600316404d16404d23018301930190019b8748009222232332259800980f800c56600260086eb4c06cc078006264b30013370e9002180d9baa0018991919800800801112cc004006264b300130240018acc004c024dd69811800c4cde319bc53378860166eb8c08cc080dd500b18061bae302330243020375402c66f10ddb980580e980600e19bc5337893001300b375c6046033004981200ca00e300c01b3378860166eb8c028c080dd500b180600d4528203c8b20423023302330230038991980180198120011bad302200140806eb0c07cc070dd5000c5901a1802980d9baa301e3758600a60366ea803e2c80ca2c80e0c004004c966002600660326ea8006297adef6c6089bab301d301a375400280c0c8cc004004dd5980e980f180f180f180f180d1baa00e2259800800c5300103d87a8000899192cc004cdc8808000c56600266e3c040006266e9520003301f301d0024bd7045300103d87a8000406d1330040043021003406c6eb8c06c004c07800501c11112cc00400a2b30010018801c5901d44c966002b3001337129000000c4cdc4000a4105010101c1fffffffff7bfcbff7f0349f79d550177d1091161cf330753bf9d534d3bdb7c1d14a080da3300100599bb60043377000260106eb8c08000a60420073021002401516406c6eb4c07c00901d22c80a860280026026002601c6ea80122c8060dd7180818069baa0028b2016180680098041baa00d8a4d1365640181",
+      "hash": "f18108d325e2d21bc2913a4b3566b080118446259e7a1ce005ca8e60"
+    }
+  ],
+  "definitions": {
+    "ByteArray": {
+      "dataType": "bytes"
+    },
+    "List<ByteArray>": {
+      "dataType": "list",
+      "items": {
+        "$ref": "#/definitions/ByteArray"
+      }
+    },
+    "daypass/predicate/Groth16Proof": {
+      "title": "Groth16Proof",
+      "description": "Redeemer: compressed Groth16 proof, encoded as constr 0\n [piA bytes, piB bytes, piC bytes] — the layout the DAYZERO prover emits.",
+      "anyOf": [
+        {
+          "title": "Groth16Proof",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": [
+            {
+              "title": "pi_a",
+              "$ref": "#/definitions/ByteArray"
+            },
+            {
+              "title": "pi_b",
+              "$ref": "#/definitions/ByteArray"
+            },
+            {
+              "title": "pi_c",
+              "$ref": "#/definitions/ByteArray"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
