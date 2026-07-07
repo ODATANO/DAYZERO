@@ -1,6 +1,6 @@
 {
   "name": "@odatano/dayzero",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pure-TypeScript zero-knowledge toolkit for Cardano: Groth16 proving and verification plus Poseidon hashing on BLS12-381, with an Aiken on-chain verifier.",
   "license": "Apache-2.0",
   "main": "dist/index.js",
@@ -27,6 +27,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ODATANO/DAYZERO.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "cardano",

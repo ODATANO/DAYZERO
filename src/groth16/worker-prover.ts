@@ -41,6 +41,31 @@ function toAffineG2(points: readonly G2Point[]): AffineG2[] {
   return points.map((p) => (p.equals(G2.ZERO) ? null : p.toAffine()));
 }
 
+/**
+ * Only module-loader flags may be forwarded to workers: when the parent runs
+ * TypeScript via a loader (tsx), the worker needs it to load the .ts worker
+ * file. Everything else in process.execArgv must be dropped — Node (24+ / CI
+ * environments) reports additional runtime flags there that Worker rejects
+ * with ERR_WORKER_INVALID_EXEC_ARGV.
+ */
+function workerExecArgv(): string[] {
+  const loaderFlags = ['--import', '--loader', '--experimental-loader', '--require'];
+  const argv = process.execArgv;
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (loaderFlags.includes(arg)) {
+      if (i + 1 < argv.length) {
+        out.push(arg, argv[i + 1]);
+        i++;
+      }
+    } else if (loaderFlags.some((flag) => arg.startsWith(`${flag}=`))) {
+      out.push(arg);
+    }
+  }
+  return out;
+}
+
 interface Job {
   jobId: number;
   group: 'g1' | 'g2';
@@ -64,7 +89,7 @@ class MsmPool {
     const workerFile = join(__dirname, `msm-worker${extname(__filename)}`);
     const readyPromises: Promise<void>[] = [];
     for (let i = 0; i < threads; i++) {
-      const worker = new Worker(workerFile, { execArgv: process.execArgv });
+      const worker = new Worker(workerFile, { execArgv: workerExecArgv() });
       this.workers.push(worker);
       readyPromises.push(new Promise<void>((resolve, reject) => {
         const onMessage = (msg: { type: string }) => {
