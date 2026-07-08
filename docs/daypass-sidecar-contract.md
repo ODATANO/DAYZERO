@@ -188,17 +188,3 @@ and DAYZERO serves it without changing application code.
   big-endian integer
 - `pathBits`: direct convention, `0 = current node is left`, `1 = current node
   is right`
-
-## Replacement Status
-
-| Sidecar responsibility | DAYZERO status |
-| --- | --- |
-| Generic Poseidon field-tree primitive | Done |
-| Poseidon commitment `/commit` | Done |
-| DAYPASS field tree preset and proof path | Done |
-| Groth16 verification | Done as library |
-| Generic field-threshold predicate circuit | Done |
-| Groth16 dev proving for DAYPASS predicate circuit | Done |
-| Dev setup JSON import/export | Done |
-| Verifier policy artifact `/validator` | Supported when registry is configured |
-| Drop-in full sidecar | Blocked on production setup + policy generation |

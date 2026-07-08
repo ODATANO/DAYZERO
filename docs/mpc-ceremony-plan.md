@@ -1,8 +1,5 @@
 # MPC Trusted-Setup Ceremony Plan (pre-production requirement)
 
-Status: **NOT STARTED — deliberately deferred.** This document exists so the
-plan is ready when it is needed.
-
 ## When this becomes mandatory
 
 The current CRS setup (`setupGroth16`) generates toxic waste in one process

@@ -1,6 +1,6 @@
 # Groth16 Dev Prover
 
-DAYZERO now contains a generic TypeScript Groth16 proving path for small R1CS
+DAYZERO contains a generic TypeScript Groth16 proving path for small R1CS
 circuits:
 
 - `src/groth16/r1cs.ts`: R1CS types, Fr arithmetic, constraint checks and
@@ -59,7 +59,7 @@ input and refuses unsatisfied witnesses.
 `test/unit/field-threshold-predicate.test.ts` proves a reusable field-bound
 threshold predicate over a Poseidon field tree.
 
-## Still Missing Before Production Proving
+## Still Missing
 
 - production proving-key format that does not contain toxic waste
 - secure trusted setup or production setup import
