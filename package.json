@@ -1,6 +1,6 @@
 {
   "name": "@odatano/dayzero",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Pure-TypeScript zero-knowledge toolkit for Cardano: Groth16 proving and verification plus Poseidon hashing on BLS12-381, with an Aiken on-chain verifier.",
   "license": "Apache-2.0",
   "main": "dist/index.js",

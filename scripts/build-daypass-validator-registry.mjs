@@ -29,9 +29,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { blake2b } from '@noble/hashes/blake2';
 import { buildDaypassPredicateCircuit, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
-import { daypassValidatorRegistryFromJson } from '../src/daypass/validator-artifact';
+import { daypassPlutusV3ScriptHash, daypassValidatorRegistryFromJson } from '../src/daypass/validator-artifact';
 import { setupGroth16, provingKeyToJson } from '../src/groth16/crs';
 import { verificationKeyToCompressed } from '../src/groth16/verify';
 
@@ -43,16 +42,6 @@ const outPath = join(artifactsDir, `daypass-validator-registry.${crsMode ? 'crs'
 
 function aiken(args, cwd = contractDir) {
   return execFileSync('aiken', args, { cwd, encoding: 'utf8' });
-}
-
-function hexToBytes(hex) {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-function bytesToHex(bytes) {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** CBOR bytestring (definite length) as PlutusData, hex in/out. */
@@ -67,15 +56,6 @@ function cborBytes(hex) {
 function cborList(items) {
   if (items.length >= 24) throw new Error('list too long for definite head');
   return (0x80 + items.length).toString(16).padStart(2, '0') + items.join('');
-}
-
-/** Plutus V3 script hash: blake2b-224 over 0x03 || CBOR-wrapped script. */
-function plutusV3ScriptHash(compiledCodeHex) {
-  const script = hexToBytes(compiledCodeHex);
-  const input = new Uint8Array(1 + script.length);
-  input[0] = 0x03;
-  input.set(script, 1);
-  return bytesToHex(blake2b(input, { dkLen: 28 }));
 }
 
 console.log('building blueprint...');
@@ -131,7 +111,7 @@ for (const op of ['lessOrEqual', 'greaterOrEqual']) {
   if (!validator) throw new Error('applied blueprint is missing the mint validator');
   if (validator.parameters?.length) throw new Error('validator still has unapplied parameters');
 
-  const computedHash = plutusV3ScriptHash(validator.compiledCode);
+  const computedHash = daypassPlutusV3ScriptHash(validator.compiledCode);
   if (computedHash !== validator.hash) {
     throw new Error(`script hash mismatch for ${op}: blueprint ${validator.hash}, computed ${computedHash}`);
   }

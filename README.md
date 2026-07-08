@@ -36,7 +36,7 @@ verification plus Poseidon hashing on BLS12-381, with a hand-written Aiken on-ch
 
 ```bash
 npm install
-npm test            # 64 unit tests
+npm test            # 76 unit tests
 npm run typecheck
 ```
 
@@ -62,13 +62,38 @@ node --import tsx scripts/build-daypass-validator-registry.mjs --crs
 
 DAYZERO_DAYPASS_PROVING_KEYS=artifacts \
 DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS=artifacts/daypass-validator-registry.crs.json \
-# :8799, DAYPASS_ZK_PROVER_URL points here
+# 127.0.0.1:8799, DAYPASS_ZK_PROVER_URL points here
 npm run daypass:server
 ```
 
-`DAYZERO_PROVER_THREADS` overrides the worker count (`1` = single-threaded).
-Without `DAYZERO_DAYPASS_PROVING_KEYS` the sidecar uses the deterministic dev
-setup. API details: `docs/daypass-sidecar-contract.md`.
+Environment:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DAYPASS_PROVER_PORT` | `8799` | listen port |
+| `DAYPASS_PROVER_HOST` | `127.0.0.1` | bind address; set `0.0.0.0` explicitly to expose it (e.g. inside Docker) |
+| `DAYZERO_DAYPASS_PROVING_KEYS` | unset | directory with `daypass-groth16-setup.<op>.json` |
+| `DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS` | unset | validator registry JSON served by `/validator` |
+| `DAYZERO_ALLOW_DEV_PROVER` | unset | `1` opts into the INSECURE dev prover when no proving keys are configured |
+| `DAYZERO_PROVER_THREADS` | cores | MSM worker count (`1` = single-threaded) |
+
+Startup refuses footgun configurations: without proving keys the sidecar only
+starts with the explicit `DAYZERO_ALLOW_DEV_PROVER=1` opt-in (never in
+`NODE_ENV=production`; the dev setup's toxic waste is public, its proofs are
+forgeable), and when proving keys AND a registry are configured their
+verification keys must belong to the same trusted setup. Request hardening:
+bodies over 256 KiB get `413`, non-JSON content types `415`, more than 2
+concurrent proofs `429`. API details: `docs/daypass-sidecar-contract.md`.
+
+## Trust roots and packaging
+
+The npm package deliberately ships code and the Aiken contracts only, NOT
+`artifacts/`: the proving keys and the validator registry are ACTIVE trust
+roots, and consumers must pin the exact set their on-chain policies were
+built from (DAYPASS commits them in its own repo and mounts them into the
+sidecar container). Regenerating them silently changes the VK and the
+policyIds; distribute them out of band (consumer repo, release assets with
+checksums), never implicitly through npm.
 
 ## Layout
 

@@ -29,6 +29,34 @@ DAYPASS preset:
 import { daypassCommit, daypassProve } from '@odatano/dayzero';
 ```
 
+## Server hardening
+
+The HTTP server enforces, on every POST endpoint:
+
+- `Content-Type: application/json` (415 otherwise),
+- a request body limit of 256 KiB by default (413 otherwise,
+  `maxBodyBytes` option),
+- at most 2 concurrently running `/prove` requests by default (429
+  otherwise, `maxConcurrentProofs` option).
+
+`startDaypassSidecar` (the CLI entrypoint) additionally gates startup:
+
+- binds `127.0.0.1` unless `DAYPASS_PROVER_HOST` says otherwise
+  (Docker deployments set `DAYPASS_PROVER_HOST=0.0.0.0` and restrict
+  exposure via the port mapping),
+- without `DAYZERO_DAYPASS_PROVING_KEYS` it refuses to start unless
+  `DAYZERO_ALLOW_DEV_PROVER=1` is set explicitly, and never in
+  `NODE_ENV=production` (the dev setup is forgeable),
+- when proving keys and a validator registry are both configured, their
+  verification keys must match per operator (same trusted setup), else
+  startup fails,
+- the registry loader rejects entries whose `scriptHash` does not equal
+  `blake2b-224(0x03 || cborHex)`.
+
+`createDaypassSidecarServer` (the library API) applies the request
+hardening but none of the startup gating, so tests and embedders stay in
+control.
+
 ## Endpoints
 
 ### `GET /health`
@@ -47,12 +75,19 @@ DAYZERO status:
     "validator": "artifact-ready"
   },
   "pathBitConvention": "direct",
-  "prover": "groth16-dev"
+  "prover": "groth16-dev",
+  "operators": [
+    { "op": "lessOrEqual", "scriptHash": "..." },
+    { "op": "greaterOrEqual", "scriptHash": "..." }
+  ]
 }
 ```
 
 `validator` is `artifact-ready` only when the sidecar was started with a
-validator artifact registry. Otherwise it remains `not-implemented`.
+validator artifact registry. Otherwise it remains `not-implemented` and
+`operators` is empty. `operators` lists the on-chain policyIds the
+registry serves, so a consumer can cross-check its pinned policies against
+the running sidecar.
 
 ### `POST /commit`
 

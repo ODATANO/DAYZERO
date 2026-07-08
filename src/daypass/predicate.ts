@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   buildFieldThresholdPredicateCircuit,
   evaluateFieldThresholdPredicate,
@@ -186,7 +186,9 @@ export interface DaypassGroth16SetupJson {
   verificationKey: VerificationKeyHex;
 }
 
-const CRS_SOURCES = new Map<DaypassPredicateOperator, DaypassProvingSource>();
+// Keyed by resolved artifact directory AND operator: a process that loads
+// trust roots from a second directory must not silently reuse the first.
+const CRS_SOURCES = new Map<string, DaypassProvingSource>();
 
 export function daypassSetupArtifactPath(dir: string, op: DaypassPredicateOperator | string): string {
   return join(dir, `daypass-groth16-setup.${normalizeFieldThresholdOperator(op)}.json`);
@@ -202,7 +204,8 @@ export function daypassSetupArtifactPath(dir: string, op: DaypassPredicateOperat
  */
 export function loadDaypassCrsSource(dir: string, op: DaypassPredicateOperator | string): DaypassProvingSource {
   const normalized = normalizeFieldThresholdOperator(op);
-  const cached = CRS_SOURCES.get(normalized);
+  const cacheKey = `${resolve(dir)}::${normalized}`;
+  const cached = CRS_SOURCES.get(cacheKey);
   if (cached) return cached;
 
   const path = daypassSetupArtifactPath(dir, normalized);
@@ -237,7 +240,7 @@ export function loadDaypassCrsSource(dir: string, op: DaypassPredicateOperator |
     verificationKeyHex: verificationKeyToCompressed(verificationKey),
     prove,
   };
-  CRS_SOURCES.set(normalized, source);
+  CRS_SOURCES.set(cacheKey, source);
   return source;
 }
 

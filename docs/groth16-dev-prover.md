@@ -59,13 +59,22 @@ input and refuses unsatisfied witnesses.
 `test/unit/field-threshold-predicate.test.ts` proves a reusable field-bound
 threshold predicate over a Poseidon field tree.
 
+## Scope: dev prover only
+
+This document covers the DEV prover (`setupGroth16Dev`/`proveGroth16Dev`):
+deterministic, with PUBLIC toxic waste, forgeable proofs, for tests and
+circuit development only. The sidecar requires the explicit
+`DAYZERO_ALLOW_DEV_PROVER=1` opt-in to run on it.
+
+The production path is the CRS prover in `src/groth16/crs.ts` (secret-free
+proving keys, radix-2 FFT quotient, multi-core MSM via `worker_threads`) with
+the setup + validator-registry artifacts written by
+`scripts/build-daypass-validator-registry.mjs --crs`; see the README and
+`docs/daypass-sidecar-contract.md`.
+
 ## Still Missing
 
-- production proving-key format that does not contain toxic waste
-- secure trusted setup or production setup import
-- FFT / polynomial storage for larger circuits
-- optimized MSM instead of direct base multiplication
+- a multi-party trusted setup ceremony (the CRS setup is single-party;
+  plan: `docs/mpc-ceremony-plan.md`)
 - production circuit portfolio for reusable predicates such as signed
   comparisons, date windows and set-membership policies
-- production setup and verifier-policy artifacts for DAYPASS `/prove` +
-  `/validator`

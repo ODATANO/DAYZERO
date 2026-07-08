@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { verificationKeyFromCompressed, verificationKeyToCompressed, type VerificationKeyHex } from '../groth16/verify';
 import { buildDaypassPoseidonTree, type DaypassScaledValues } from './poseidon-tree';
-import { proveDaypassPredicate, type DaypassPredicateProofResponse } from './predicate';
+import { daypassSetupArtifactPath, proveDaypassPredicate, type DaypassPredicateProofResponse } from './predicate';
 import {
   daypassValidatorFromRegistry,
   daypassValidatorRegistryFromJson,
@@ -27,6 +28,8 @@ export interface DaypassHealthResponse {
   };
   pathBitConvention: 'direct';
   prover: 'groth16-dev' | 'groth16-crs';
+  /** Operators served by /validator with their on-chain policyIds. */
+  operators: Array<Pick<DaypassValidatorArtifact, 'op' | 'scriptHash'>>;
 }
 
 export interface DaypassProveRequest {
@@ -47,6 +50,31 @@ export type DaypassValidatorResponse =
 export interface DaypassSidecarOptions {
   validatorRegistry?: DaypassValidatorRegistry | null;
   validatorArtifactPath?: string;
+  /** Reject request bodies larger than this with 413. Default 256 KiB. */
+  maxBodyBytes?: number;
+  /** Cap on concurrently running /prove requests; excess gets 429. Default 2. */
+  maxConcurrentProofs?: number;
+}
+
+/** Sidecar startup configuration, normally taken from process.env. */
+export interface DaypassSidecarEnv {
+  /** DAYZERO_DAYPASS_PROVING_KEYS — directory with daypass-groth16-setup.<op>.json */
+  provingKeysDir?: string;
+  /** DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS — validator registry JSON path */
+  validatorArtifactPath?: string;
+  /** DAYZERO_ALLOW_DEV_PROVER=1 — explicit opt-in to the insecure dev prover */
+  allowDevProver?: boolean;
+  /** NODE_ENV */
+  nodeEnv?: string;
+}
+
+function sidecarEnvFromProcess(): DaypassSidecarEnv {
+  return {
+    provingKeysDir: process.env.DAYZERO_DAYPASS_PROVING_KEYS,
+    validatorArtifactPath: process.env.DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS,
+    allowDevProver: process.env.DAYZERO_ALLOW_DEV_PROVER === '1',
+    nodeEnv: process.env.NODE_ENV,
+  };
 }
 
 export function daypassCommit(input: DaypassCommitRequest): DaypassCommitResponse {
@@ -65,6 +93,7 @@ export function daypassHealth(validatorRegistry: DaypassValidatorRegistry | null
     },
     pathBitConvention: 'direct',
     prover: crs ? 'groth16-crs' : 'groth16-dev',
+    operators: validatorRegistry?.validators.map(({ op, scriptHash }) => ({ op, scriptHash })) ?? [],
   };
 }
 
@@ -111,15 +140,36 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(json);
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+class HttpStatusError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+async function readJson(req: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
+  const contentType = String(req.headers['content-type'] ?? '').trim();
+  if (!/^application\/json\b/i.test(contentType)) {
+    throw new HttpStatusError(415, 'Content-Type must be application/json');
+  }
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  if (chunks.length === 0) return {};
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBodyBytes) {
+      throw new HttpStatusError(413, `request body exceeds ${maxBodyBytes} bytes`);
+    }
+    chunks.push(buf);
+  }
+  if (total === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 export function createDaypassSidecarServer(options: DaypassSidecarOptions = {}) {
   const validatorRegistry = resolveValidatorRegistry(options);
+  const maxBodyBytes = options.maxBodyBytes ?? 256 * 1024;
+  const maxConcurrentProofs = options.maxConcurrentProofs ?? 2;
+  let proofsInFlight = 0;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -128,11 +178,20 @@ export function createDaypassSidecarServer(options: DaypassSidecarOptions = {}) 
         return;
       }
       if (req.method === 'POST' && url.pathname === '/commit') {
-        sendJson(res, 200, daypassCommit(await readJson(req) as DaypassCommitRequest));
+        sendJson(res, 200, daypassCommit(await readJson(req, maxBodyBytes) as DaypassCommitRequest));
         return;
       }
       if (req.method === 'POST' && url.pathname === '/prove') {
-        sendJson(res, 200, await daypassProve(await readJson(req) as DaypassProveRequest));
+        if (proofsInFlight >= maxConcurrentProofs) {
+          sendJson(res, 429, { error: `${proofsInFlight} proofs already in flight; retry later` });
+          return;
+        }
+        proofsInFlight++;
+        try {
+          sendJson(res, 200, await daypassProve(await readJson(req, maxBodyBytes) as DaypassProveRequest));
+        } finally {
+          proofsInFlight--;
+        }
         return;
       }
       if (req.method === 'GET' && url.pathname === '/validator') {
@@ -146,15 +205,89 @@ export function createDaypassSidecarServer(options: DaypassSidecarOptions = {}) 
       }
       sendJson(res, 404, { error: `not found: ${req.method} ${url.pathname}` });
     } catch (e) {
-      sendJson(res, 400, { error: String((e as Error).message ?? e) });
+      const status = e instanceof HttpStatusError ? e.status : 400;
+      sendJson(res, status, { error: String((e as Error).message ?? e) });
     }
   });
 }
 
-export function startDaypassSidecar(port = Number(process.env.DAYPASS_PROVER_PORT ?? '8799')) {
-  const server = createDaypassSidecarServer();
-  server.listen(port, () => {
-    console.log(`dayzero DAYPASS sidecar listening on :${port}`);
+/**
+ * Cross-check that the CRS proving-key artifacts and the validator registry
+ * belong to the SAME trusted setup: per registry operator, the setup
+ * artifact's verification key must equal the registry entry's. A mismatch
+ * means proofs from this sidecar would never verify under the registry's
+ * on-chain policyIds.
+ */
+export function validateDaypassTrustRoots(crsDir: string, registry: DaypassValidatorRegistry): void {
+  for (const validator of registry.validators) {
+    const path = daypassSetupArtifactPath(crsDir, validator.op);
+    let setupVkRaw: VerificationKeyHex;
+    try {
+      const setup = JSON.parse(readFileSync(path, 'utf8')) as { kind?: string; verificationKey?: VerificationKeyHex };
+      if (setup.kind !== 'daypass-groth16-setup' || !setup.verificationKey) {
+        throw new Error('not a daypass-groth16-setup artifact');
+      }
+      setupVkRaw = setup.verificationKey;
+    } catch (e) {
+      throw new Error(`cannot read the CRS setup artifact for ${validator.op} at ${path}: ${(e as Error).message}`);
+    }
+    // round-trip both sides through the same parser for a canonical compare
+    const setupVk = verificationKeyToCompressed(verificationKeyFromCompressed(setupVkRaw));
+    if (JSON.stringify(setupVk) !== JSON.stringify(validator.vk)) {
+      throw new Error(
+        `verification key mismatch for ${validator.op}: the CRS setup in ${path} and the validator registry `
+        + `come from different trusted setups — proofs would never verify under policy ${validator.scriptHash}`,
+      );
+    }
+  }
+}
+
+/**
+ * Resolve and gate the prover mode before the server binds:
+ * - proving keys configured -> 'crs' (and, when a registry is given, the
+ *   trust roots must be consistent),
+ * - no proving keys + NODE_ENV=production -> hard failure,
+ * - no proving keys otherwise -> requires the explicit
+ *   DAYZERO_ALLOW_DEV_PROVER=1 opt-in (the dev setup's toxic waste is
+ *   public, its proofs are forgeable).
+ */
+export function assertDaypassSidecarTrustRoots(
+  env: DaypassSidecarEnv = sidecarEnvFromProcess(),
+  registry: DaypassValidatorRegistry | null = null,
+): 'crs' | 'dev' {
+  if (!env.provingKeysDir) {
+    if (env.nodeEnv === 'production') {
+      throw new Error(
+        'DAYZERO_DAYPASS_PROVING_KEYS is not set and NODE_ENV=production: refusing to start on the '
+        + 'deterministic dev prover (public toxic waste, forgeable proofs)',
+      );
+    }
+    if (!env.allowDevProver) {
+      throw new Error(
+        'DAYZERO_DAYPASS_PROVING_KEYS is not set. The dev prover is insecure (public toxic waste, forgeable '
+        + 'proofs); opt in explicitly with DAYZERO_ALLOW_DEV_PROVER=1 or point DAYZERO_DAYPASS_PROVING_KEYS '
+        + 'at your CRS artifacts',
+      );
+    }
+    return 'dev';
+  }
+  if (registry) validateDaypassTrustRoots(env.provingKeysDir, registry);
+  return 'crs';
+}
+
+export function startDaypassSidecar(
+  port = Number(process.env.DAYPASS_PROVER_PORT ?? '8799'),
+  host = process.env.DAYPASS_PROVER_HOST ?? '127.0.0.1',
+) {
+  const env = sidecarEnvFromProcess();
+  const validatorRegistry = loadDaypassValidatorRegistry(env.validatorArtifactPath);
+  const mode = assertDaypassSidecarTrustRoots(env, validatorRegistry);
+  if (mode === 'dev') {
+    console.warn('dayzero DAYPASS sidecar: DEV PROVER (public toxic waste, forgeable proofs) — local testing only');
+  }
+  const server = createDaypassSidecarServer({ validatorRegistry });
+  server.listen(port, host, () => {
+    console.log(`dayzero DAYPASS sidecar (${mode}) listening on ${host}:${port}`);
   });
   return server;
 }

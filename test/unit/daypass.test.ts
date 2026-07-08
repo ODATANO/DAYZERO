@@ -9,6 +9,7 @@ import {
   createDaypassSidecarServer,
   daypassCommit,
   daypassFieldKeyFe,
+  daypassPlutusV3ScriptHash,
   daypassPredicateDevArtifacts,
   daypassProve,
   daypassValidator,
@@ -175,17 +176,18 @@ describe('DAYPASS sidecar HTTP surface', () => {
 
   it('serves /validator from an explicit policy artifact registry', async () => {
     const vk = daypassPredicateDevArtifacts('greaterOrEqual').verificationKeyHex;
+    const scriptHash = daypassPlutusV3ScriptHash('deadbeef');
     const registry = daypassValidatorRegistryFromJson({
       validators: [{
         op: 'greaterOrEqual',
         cborHex: 'deadbeef',
-        scriptHash: 'aa'.repeat(28),
+        scriptHash,
         vk,
       }],
     });
     assert.deepEqual(daypassValidator({ op: 'greaterOrEqual' }, registry), {
       cborHex: 'deadbeef',
-      scriptHash: 'aa'.repeat(28),
+      scriptHash,
       op: 'greaterOrEqual',
       vk,
     });
@@ -203,7 +205,7 @@ describe('DAYPASS sidecar HTTP surface', () => {
       assert.equal(validator.status, 200);
       assert.deepEqual(await validator.json(), {
         cborHex: 'deadbeef',
-        scriptHash: 'aa'.repeat(28),
+        scriptHash,
         op: 'greaterOrEqual',
         vk,
       });

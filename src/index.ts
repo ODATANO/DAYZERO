@@ -160,6 +160,7 @@ export {
   normalizeDaypassValidatorArtifact,
   daypassValidatorRegistryFromJson,
   daypassValidatorFromRegistry,
+  daypassPlutusV3ScriptHash,
   type DaypassValidatorOperator,
   type DaypassValidatorArtifact,
   type DaypassValidatorRegistry,
@@ -172,6 +173,8 @@ export {
   loadDaypassValidatorRegistry,
   createDaypassSidecarServer,
   startDaypassSidecar,
+  validateDaypassTrustRoots,
+  assertDaypassSidecarTrustRoots,
   type DaypassCommitRequest,
   type DaypassCommitResponse,
   type DaypassHealthResponse,
@@ -179,4 +182,5 @@ export {
   type DaypassValidatorRequest,
   type DaypassValidatorResponse,
   type DaypassSidecarOptions,
+  type DaypassSidecarEnv,
 } from './daypass/sidecar';

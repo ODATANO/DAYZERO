@@ -1,3 +1,4 @@
+import { blake2b } from '@noble/hashes/blake2';
 import { normalizeFieldThresholdOperator, type FieldThresholdOperator } from '../groth16/predicates/field-threshold';
 import {
   verificationKeyFromCompressed,
@@ -23,6 +24,21 @@ export interface DaypassValidatorRegistry {
 }
 
 const DAYPASS_PUBLIC_INPUT_COUNT = 4;
+
+/**
+ * Plutus V3 script hash: blake2b-224 over 0x03 || CBOR-wrapped script bytes
+ * (the rule ODATANO's DeriveScriptAddress and the Cardano ledger follow).
+ * For a validator artifact this is the on-chain policyId.
+ */
+export function daypassPlutusV3ScriptHash(cborHex: string): string {
+  const clean = cborHex.toLowerCase().replace(/^0x/, '');
+  const input = new Uint8Array(1 + clean.length / 2);
+  input[0] = 0x03;
+  for (let i = 0; i < clean.length / 2; i++) {
+    input[1 + i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return Array.from(blake2b(input, { dkLen: 28 }), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function parseObject(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -73,12 +89,21 @@ export function normalizeDaypassValidatorArtifact(
   if (expectedOp !== undefined && op !== normalizeFieldThresholdOperator(expectedOp)) {
     throw new Error(`validator op ${op} does not match expected ${expectedOp}`);
   }
+  const cborHex = cleanHex(raw.cborHex, 'validator.cborHex');
+  const scriptHash = cleanHex(raw.scriptHash, 'validator.scriptHash', 28);
+  const computedHash = daypassPlutusV3ScriptHash(cborHex);
+  if (computedHash !== scriptHash) {
+    throw new Error(
+      `validator.scriptHash for ${op} is ${scriptHash} but blake2b-224(0x03 || cborHex) is ${computedHash} — `
+      + 'the registry pairs a script with a foreign hash; refusing to serve inconsistent trust roots',
+    );
+  }
   return {
     kind: 'daypass-validator-artifact',
     version: 1,
     op,
-    cborHex: cleanHex(raw.cborHex, 'validator.cborHex'),
-    scriptHash: cleanHex(raw.scriptHash, 'validator.scriptHash', 28),
+    cborHex,
+    scriptHash,
     vk: normalizeVk(raw.vk),
   };
 }
