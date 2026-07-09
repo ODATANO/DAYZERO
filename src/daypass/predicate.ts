@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { blake2b } from '@noble/hashes/blake2';
 import {
   buildFieldThresholdPredicateCircuit,
   evaluateFieldThresholdPredicate,
@@ -73,6 +74,8 @@ export interface DaypassPredicateProofResponse {
   datumJson: PlutusDataListJson;
   proofHex: ProofHex;
   publicInputs: string[];
+  /** On-chain asset name the predicate policy enforces for this datum. */
+  assetNameHex: string;
 }
 
 export interface DaypassPredicateDevArtifacts {
@@ -121,6 +124,44 @@ export function daypassPredicateDatumJson(publicInputs: readonly bigint[]): Plut
     throw new Error(`DAYPASS predicate datum expects 4 public inputs, got ${publicInputs.length}`);
   }
   return { list: publicInputs.map(intJson) };
+}
+
+// Plutus-core Data CBOR for a non-negative integer: immediate below 2^64,
+// tag-2 bignum with a minimal big-endian bytestring above (Fr elements are
+// at most 32 bytes, so chunking never applies).
+function plutusDataIntCbor(value: bigint): number[] {
+  if (value < 0n) throw new Error('public inputs must be non-negative');
+  if (value < 1n << 64n) return cborHead(0, value);
+  let hex = value.toString(16);
+  if (hex.length % 2 !== 0) hex = '0' + hex;
+  const bytes = hex.match(/../g)!.map((pair) => parseInt(pair, 16));
+  if (bytes.length > 64) throw new Error('public input exceeds 64 bytes');
+  return [0xc2, ...cborHead(2, BigInt(bytes.length)), ...bytes];
+}
+
+function cborHead(major: number, value: bigint): number[] {
+  const base = major << 5;
+  if (value < 24n) return [base + Number(value)];
+  if (value < 1n << 8n) return [base + 24, Number(value)];
+  if (value < 1n << 16n) return [base + 25, Number(value >> 8n), Number(value & 0xffn)];
+  if (value < 1n << 32n) {
+    return [base + 26, Number(value >> 24n & 0xffn), Number(value >> 16n & 0xffn), Number(value >> 8n & 0xffn), Number(value & 0xffn)];
+  }
+  const out = [base + 27];
+  for (let shift = 56n; shift >= 0n; shift -= 8n) out.push(Number(value >> shift & 0xffn));
+  return out;
+}
+
+/**
+ * The predicate token's on-chain asset name: blake2b-224 over the plutus-core
+ * `serialiseData` CBOR of the public-input list (plutus encodes non-empty
+ * lists indefinite-length). Byte-equal to the Aiken policy's
+ * `predicate_token_name`, locked by a generated differential test.
+ */
+export function daypassPredicateAssetName(publicInputs: readonly bigint[]): string {
+  if (publicInputs.length === 0) throw new Error('public inputs must not be empty');
+  const cborBytes = [0x9f, ...publicInputs.flatMap(plutusDataIntCbor), 0xff];
+  return Array.from(blake2b(Uint8Array.from(cborBytes), { dkLen: 28 }), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function buildDaypassPredicateCircuit(op: DaypassPredicateOperator | string): FieldThresholdPredicateCircuit {
@@ -298,6 +339,7 @@ async function proveDaypassPredicateWith(
     datumJson: daypassPredicateDatumJson(result.publicInputs),
     proofHex,
     publicInputs: result.publicInputs.map((value) => value.toString()),
+    assetNameHex: daypassPredicateAssetName(result.publicInputs),
   };
 }
 

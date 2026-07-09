@@ -8,11 +8,14 @@
 //   2. the registry's validator cborHex hashes to that policyId
 //      (blake2b-224 over 0x03 || script, the Plutus V3 rule) -> the VK used
 //      below is EXACTLY the one baked into the on-chain validator
-//   3. the redeemer (proof) and first-output inline datum (public inputs)
-//      are fetched from the chain and the pairing equation is re-executed
-//      locally (@noble/curves, independent of cardano-node's blst)
-//   4. bindings: isCompliant == 1, fieldKey == blake2b-31(sourceField),
-//      poseidonRoot == the root anchored in the passport's 1155 anchor tx
+//   3. the redeemer (proof) and the inline datum on the output CARRYING the
+//      minted token (public inputs) are fetched from the chain and the
+//      pairing equation is re-executed locally (@noble/curves, independent
+//      of cardano-node's blst)
+//   4. bindings: the token name commits to the public inputs
+//      (blake2b-224 over serialiseData of the datum), isCompliant == 1,
+//      fieldKey == blake2b-31(sourceField), poseidonRoot == the root
+//      anchored in the passport's 1155 anchor tx
 //   5. negative control: a tampered public input must NOT verify
 //
 // Usage:
@@ -22,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { blake2b } from '@noble/hashes/blake2';
 import { verifyGroth16, verificationKeyFromCompressed, proofFromCompressed } from '../src/groth16/verify';
 import { daypassFieldKeyFe } from '../src/daypass/poseidon-tree';
+import { daypassPredicateAssetName } from '../src/daypass/predicate';
 
 const [txHash, registryFile, anchorTxHash, sourceField] = process.argv.slice(2);
 if (!txHash || !registryFile || !anchorTxHash || !sourceField) {
@@ -166,8 +170,9 @@ const proof = proofFromCompressed({
   piC: bytesToHex(proofData.fields[2]),
 });
 
-const datumOut = utxos.outputs.find((o) => o.inline_datum);
-check('first output carries an inline datum', utxos.outputs[0]?.inline_datum != null);
+const mintedUnit = minted[0][0];
+const datumOut = utxos.outputs.find((o) => o.amount.some((a) => a.unit === mintedUnit));
+check('the minted token output carries an inline datum', datumOut?.inline_datum != null);
 const publics = decodeCbor(hexToBytes(datumOut.inline_datum));
 check('datum is a list of 4 integers', Array.isArray(publics) && publics.length === 4 && publics.every((x) => typeof x === 'bigint'));
 const [root, fieldKey, threshold, isCompliant] = publics;
@@ -177,6 +182,8 @@ console.log(`      publics: root=${root.toString().slice(0, 16)}… fieldKey=${f
 check('Groth16 proof verifies against the script-bound VK', verifyGroth16(vk, proof, publics));
 
 // --- 5. bindings
+check('token name commits to the public inputs', mintedUnit.slice(56) === daypassPredicateAssetName(publics),
+  `name=${mintedUnit.slice(56, 72)}…`);
 check('isCompliant == 1', isCompliant === 1n);
 check(`fieldKey == blake2b-31("${sourceField}")`, fieldKey === daypassFieldKeyFe(sourceField));
 

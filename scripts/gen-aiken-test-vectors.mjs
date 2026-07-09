@@ -17,7 +17,7 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { daypassPredicateDevArtifacts, proveDaypassPredicateDev } from '../src/daypass/predicate';
+import { daypassPredicateAssetName, daypassPredicateDevArtifacts, proveDaypassPredicateDev } from '../src/daypass/predicate';
 import { proofFromCompressed, verificationKeyFromCompressed, verifyGroth16 } from '../src/groth16/verify';
 import { G1, G2, FR_ORDER, g1Compress, g2Compress, bytesToHex } from '../src/groth16/points';
 
@@ -308,19 +308,32 @@ const test_policy_id: ByteArray =
 const test_address_vkh: ByteArray =
   #"11111111111111111111111111111111111111111111111111111111"
 
-fn mint_tx(datum_publics: List<Int>, quantity: Int) -> Transaction {
+// Differential lock: the Aiken token-name derivation must equal DAYZERO's
+// daypassPredicateAssetName for the same public inputs (computed at
+// generation time by the TypeScript implementation).
+test predicate_token_name_matches_dayzero() {
+  predicate.predicate_token_name(lte_publics) == #"${daypassPredicateAssetName(lte.publicInputs.map(BigInt))}" && predicate.predicate_token_name(
+    gte_publics,
+  ) == #"${daypassPredicateAssetName(gte.publicInputs.map(BigInt))}"
+}
+
+fn predicate_output(datum_publics: List<Int>, name: ByteArray, quantity: Int) -> Output {
   let datum_data: Data = datum_publics
+  Output {
+    address: address.from_verification_key(test_address_vkh),
+    value: assets.from_lovelace(2_000_000)
+      |> assets.add(test_policy_id, name, quantity),
+    datum: InlineDatum(datum_data),
+    reference_script: None,
+  }
+}
+
+fn mint_tx(datum_publics: List<Int>, quantity: Int) -> Transaction {
+  let name = predicate.predicate_token_name(datum_publics)
   Transaction {
     ..placeholder,
-    mint: assets.from_asset(test_policy_id, "DAYPASS-PRED", quantity),
-    outputs: [
-      Output {
-        address: address.from_verification_key(test_address_vkh),
-        value: assets.from_lovelace(2_000_000),
-        datum: InlineDatum(datum_data),
-        reference_script: None,
-      },
-    ],
+    mint: assets.from_asset(test_policy_id, name, quantity),
+    outputs: [predicate_output(datum_publics, name, quantity)],
   }
 }
 
@@ -372,7 +385,109 @@ test policy_rejects_double_mint() fail {
   )
 }
 
-test policy_rejects_missing_datum() fail {
+test policy_rejects_token_without_datum() fail {
+  // The minted token sits in an output that carries no inline datum.
+  let name = predicate.predicate_token_name(lte_publics)
+  let tx =
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(test_policy_id, name, 1),
+      outputs: [
+        Output {
+          address: address.from_verification_key(test_address_vkh),
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(test_policy_id, name, 1),
+          datum: NoDatum,
+          reference_script: None,
+        },
+      ],
+    }
+  predicate.passes(
+    lte_vk_alpha,
+    lte_vk_beta,
+    lte_vk_gamma,
+    lte_vk_delta,
+    lte_vk_ic,
+    lte_redeemer(),
+    test_policy_id,
+    tx,
+  )
+}
+
+test policy_rejects_token_missing_from_outputs() fail {
+  // Valid datum output, but no output carries the minted token.
+  let datum_data: Data = lte_publics
+  let tx =
+    Transaction {
+      ..placeholder,
+      mint:
+        assets.from_asset(
+          test_policy_id,
+          predicate.predicate_token_name(lte_publics),
+          1,
+        ),
+      outputs: [
+        Output {
+          address: address.from_verification_key(test_address_vkh),
+          value: assets.from_lovelace(2_000_000),
+          datum: InlineDatum(datum_data),
+          reference_script: None,
+        },
+      ],
+    }
+  predicate.passes(
+    lte_vk_alpha,
+    lte_vk_beta,
+    lte_vk_gamma,
+    lte_vk_delta,
+    lte_vk_ic,
+    lte_redeemer(),
+    test_policy_id,
+    tx,
+  )
+}
+
+test policy_rejects_datum_on_other_output() fail {
+  // The datum lives on a different output than the minted token; the
+  // policy reads the token's own output and finds no datum there.
+  let name = predicate.predicate_token_name(lte_publics)
+  let datum_data: Data = lte_publics
+  let tx =
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(test_policy_id, name, 1),
+      outputs: [
+        Output {
+          address: address.from_verification_key(test_address_vkh),
+          value: assets.from_lovelace(2_000_000),
+          datum: InlineDatum(datum_data),
+          reference_script: None,
+        },
+        Output {
+          address: address.from_verification_key(test_address_vkh),
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(test_policy_id, name, 1),
+          datum: NoDatum,
+          reference_script: None,
+        },
+      ],
+    }
+  predicate.passes(
+    lte_vk_alpha,
+    lte_vk_beta,
+    lte_vk_gamma,
+    lte_vk_delta,
+    lte_vk_ic,
+    lte_redeemer(),
+    test_policy_id,
+    tx,
+  )
+}
+
+test policy_rejects_wrong_token_name() {
+  // Valid proof and datum, but the minted name does not commit to the
+  // public inputs.
+  let datum_data: Data = lte_publics
   let tx =
     Transaction {
       ..placeholder,
@@ -380,11 +495,36 @@ test policy_rejects_missing_datum() fail {
       outputs: [
         Output {
           address: address.from_verification_key(test_address_vkh),
-          value: assets.from_lovelace(2_000_000),
-          datum: NoDatum,
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(test_policy_id, "DAYPASS-PRED", 1),
+          datum: InlineDatum(datum_data),
           reference_script: None,
         },
       ],
+    }
+  !predicate.passes(
+    lte_vk_alpha,
+    lte_vk_beta,
+    lte_vk_gamma,
+    lte_vk_delta,
+    lte_vk_ic,
+    lte_redeemer(),
+    test_policy_id,
+    tx,
+  )
+}
+
+test policy_rejects_five_element_datum() fail {
+  // A 5-element public-input list must not pass the exact-shape expect,
+  // even with a name that commits to it.
+  expect [root, field_key, threshold, is_compliant] = lte_publics
+  let padded = [root, field_key, threshold, is_compliant, 0]
+  let name = predicate.predicate_token_name(padded)
+  let tx =
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(test_policy_id, name, 1),
+      outputs: [predicate_output(padded, name, 1)],
     }
   predicate.passes(
     lte_vk_alpha,

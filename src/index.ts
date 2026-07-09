@@ -142,6 +142,7 @@ export {
 } from './daypass/poseidon-tree';
 export {
   buildDaypassPredicateCircuit,
+  daypassPredicateAssetName,
   daypassPredicateDatumJson,
   daypassPredicateDevArtifacts,
   daypassPredicateRedeemerJson,

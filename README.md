@@ -23,9 +23,11 @@ verification plus Poseidon hashing on BLS12-381, with a hand-written Aiken on-ch
 - **Circuit toolkit**: small R1CS `CircuitBuilder`, Poseidon hash/Merkle
   gadgets, bounded comparators, a reusable field-threshold predicate circuit.
 - **Aiken on-chain verifier** (`contracts/daypass-predicate-policy/`):
-  Plutus V3 Groth16 verification with the VK applied as script params.
-  Measured on Preview: mem 173k / steps 2.71B per verify (~27 % of a tx
-  budget), 1541 bytes with the VK applied.
+  Plutus V3 Groth16 verification with the VK applied as script params. The
+  minting policy binds the token to its public inputs: asset name =
+  blake2b-224 over the serialised datum, read from the output carrying the
+  token. Measured on Preview: mem 173k / steps 2.71B per verify (~27 % of a
+  tx budget), 1797 bytes with the VK applied.
 - **DAYPASS sidecar:**: a small HTTP server (`/health`, `/commit`, `/prove`,
   `/validator`).
 - **Portable verification** (`scripts/verify-zk-mint.mjs`): re-verifies a
@@ -149,8 +151,12 @@ Invariants the on-chain data model depends on, all covered by tests:
 
 | What | Tx |
 |---|---|
-| mint | [`71001d...cdf973`](https://preview.cardanoscan.io/transaction/71001d7509bc924c43e1bb77cd776ffdeb5e45ec2218b5b466cffde439cdf973?tab=metadata) |
-| zkProve | [`4043ef...b5dd2b`](https://preview.cardanoscan.io/transaction/4043efca73a834e258734f34bf8d84ca0ed6a223de09e78cf6cfeac27ab5dd2b?tab=metadata) |
+| mint | [`ae0d4c...05af8f`](https://preview.cardanoscan.io/transaction/ae0d4c2df24410ad4991a5ca578183b448d2b5f268e1010e489bbed0d105af8f?tab=metadata) |
+| zkProve | [`5a5c0a...57d52c`](https://preview.cardanoscan.io/transaction/5a5c0a648333f68c94064ed83385bae121ed26eca6f585a10fd90f48c457d52c?tab=metadata) |
+
+The zkProve mint runs the full Groth16 pairing check on-chain AND enforces
+the v2 token binding: the minted asset name is the blake2b-224 commitment
+to the datum's public inputs.
 
 
 ## Acknowledgements

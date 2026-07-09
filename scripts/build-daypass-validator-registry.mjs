@@ -26,7 +26,7 @@
 //
 // Usage: node --import tsx scripts/build-daypass-validator-registry.mjs [--crs]
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildDaypassPredicateCircuit, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
@@ -65,6 +65,18 @@ mkdirSync(artifactsDir, { recursive: true });
 
 function verificationKeyFor(op) {
   if (!crsMode) return daypassPredicateDevArtifacts(op).verificationKeyHex;
+  // An existing setup artifact is REUSED unless --fresh is given: the VK (and
+  // with it the proving key) stays stable, only the validator script changes,
+  // so a policy-code update yields new policyIds WITHOUT a new trusted setup.
+  const existingPath = daypassSetupArtifactPath(artifactsDir, op);
+  if (!process.argv.includes('--fresh') && existsSync(existingPath)) {
+    const existing = JSON.parse(readFileSync(existingPath, 'utf8'));
+    if (existing.kind !== 'daypass-groth16-setup' || !existing.verificationKey) {
+      throw new Error(`${existingPath} is not a daypass-groth16-setup artifact`);
+    }
+    console.log(`${op}: reusing the existing setup ${existingPath} (VK unchanged; pass --fresh for a new one)`);
+    return existing.verificationKey;
+  }
   console.log(`${op}: running fresh CRS setup (this takes ~30-60s)...`);
   const circuit = buildDaypassPredicateCircuit(op);
   const { provingKey, verificationKey } = setupGroth16(circuit.r1cs);

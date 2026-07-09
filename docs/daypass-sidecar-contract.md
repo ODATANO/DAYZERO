@@ -150,9 +150,16 @@ Expected response shape:
       { "int": "4000000" },
       { "int": "1" }
     ]
-  }
+  },
+  "assetNameHex": "..."
 }
 ```
+
+`assetNameHex` (28 bytes hex) is the asset name the v2 predicate policy
+enforces on-chain: blake2b-224 over the plutus-core `serialiseData` CBOR of
+the datum. The consumer MUST mint the predicate token under exactly this
+name (full unit `policyId + assetNameHex`); any other name fails the
+validator. Exported for direct library use as `daypassPredicateAssetName`.
 
 DAYZERO now returns a real Groth16 dev proof for the DAYPASS predicate circuit.
 It is useful for integration and replacement testing, but it still uses

@@ -10,6 +10,7 @@ import {
   daypassCommit,
   daypassFieldKeyFe,
   daypassPlutusV3ScriptHash,
+  daypassPredicateAssetName,
   daypassPredicateDevArtifacts,
   daypassProve,
   daypassValidator,
@@ -94,6 +95,19 @@ describe('DAYPASS Poseidon adapter', () => {
   it('renders /commit-compatible decimal roots', () => {
     const tree = buildDaypassPoseidonTree(VALUES);
     assert.deepEqual(daypassCommit({ values: VALUES }), { poseidonRoot: tree.root.toString() });
+  });
+
+  it('derives the predicate asset name from the public inputs', async () => {
+    const result = await daypassProve({
+      values: VALUES,
+      sourceField: 'capacityKwh',
+      threshold: '60000',
+      op: 'greaterOrEqual',
+    });
+    assert.equal(result.assetNameHex, daypassPredicateAssetName(result.publicInputs.map(BigInt)));
+    assert.equal(result.assetNameHex.length, 56); // blake2b-224, fits the 32-byte asset-name limit
+    // small ints stay immediate CBOR, Fr-sized ints go through the bignum path
+    assert.notEqual(daypassPredicateAssetName([1n, 2n, 3n, 4n]), daypassPredicateAssetName([1n, 2n, 3n, 1n << 200n]));
   });
 
   it('generates a DAYPASS predicate dev proof response', async () => {
