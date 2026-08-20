@@ -103,7 +103,7 @@ checksums), never implicitly through npm.
 src/poseidon/        hash, params (generated), field tree
 src/groth16/         verify, CRS setup/prover, FFT, worker pool, circuit builder, gadgets
 src/daypass/         DAYPASS preset: field registry, predicate circuit, sidecar
-contracts/           Aiken Groth16 verifier + predicate minting policy (34 tests incl. fuzz)
+contracts/           Aiken Groth16 verifier + predicate minting policy (39 tests incl. fuzz)
 artifacts/           proving keys + validator registry (the active trust roots)
 scripts/             generators, registry builder, benchmarks, portable verifier
 docs/                sidecar contract, dev-prover notes, MPC ceremony plan
@@ -130,9 +130,47 @@ Invariants the on-chain data model depends on, all covered by tests:
 |---|---|
 | Poseidon params (prime, t, alpha, RF/RP, C, M) | Grain-LFSR generated; locked fixtures |
 | `hashN` left-fold; Merkle empty leaf = `Poseidon(0,0)`; direct path bits | `src/poseidon/` |
+| Tree v2 salted leaf `H(H(fieldKey, value), salt_i)`; `salt_i = Poseidon(seedFe, i)`; seedFe/string-value = first 31 bytes of blake2b-256, unsigned BE | `src/daypass/poseidon-tree.ts` |
 | Point encoding: compressed ZCash, G1 48 B / G2 96 B | `src/groth16/points.ts` |
 | Verify equation + public-input commitment | `src/groth16/verify.ts`, mirrored in `groth16.ak` |
-| Sidecar HTTP contract (request/response shapes) | `src/daypass/sidecar.ts` |
+| Sidecar HTTP contract (request/response shapes; `saltSeed` on /commit and /prove selects tree v2, responses carry `treeVersion`) | `src/daypass/sidecar.ts` |
+
+### 0.3.0: tree v2 (salted leaves + string slots)
+
+- Salted Poseidon field trees: `buildDaypassPoseidonTreeV2(values, saltSeed)`,
+  per-slot salts from a per-version 32-byte seed; every leaf including empty
+  slots is salted. The seed is the opening of the commitment.
+- v2 field registry adds `cellChemistry` as a string slot
+  (`daypassStringValueFe`, digest scalar).
+- Salted threshold circuits (`buildDaypassPredicateCircuit(op, 2)`): salt as a
+  private input, public inputs unchanged. v2 CRS setups
+  (`daypass-groth16-setup.v2.<op>.json`) and registry entries carry
+  `treeVersion: 2` with their own policyIds; v1 artifacts and policyIds are
+  unchanged.
+- Sidecar: `saltSeed` on `/commit` and `/prove`, `treeVersion` in both
+  responses and `/health` operators, `/validator?treeVersion=2`.
+- Set-membership predicate (`op: 'membership'`, tree v2 only): prove a hidden
+  field value is a member of a PUBLISHED allow-list without revealing which.
+  Set tree: depth 6 (64 slots), leaves `Poseidon(valueFe, 0)` in catalog
+  order, string values via the passport string-slot encoding (one value wire
+  satisfies both inclusion proofs). Same 4 public inputs (`setRoot` replaces
+  `threshold`), so the policy code is unchanged; `membership@v2` is a
+  registry entry with its own VK/policyId. Surface:
+  `proveDaypassMembership`, `buildDaypassMembershipSet`, `daypassSetRoot`,
+  sidecar `/prove` with `setValues`.
+- Cross-root comparison predicate (`op: 'comparison'`, tree v2 only): prove
+  the RELATION between two anchored versions without revealing any value:
+  outside an allowed slot mask nothing changed (integrity upper bound) AND
+  at least `minChanged` in-mask slots did change (transition lower bound).
+  The circuit witnesses the full pre-salt OPENINGS of both trees (inner
+  leaves + salts; salted leaves themselves are incomparable across seeds)
+  and opens the packed public spec `allowedMask * 2^16 + minChanged` by bit
+  decomposition, keeping the same 4 public inputs
+  (`[rootA, rootB, spec, 1]`), so the policy code is again unchanged and
+  `comparison@v2` is one more registry entry. The (A, B) order is part of
+  the claim. Surface: `proveDaypassComparison`,
+  `buildFieldComparisonPredicateCircuit`, `comparisonSpecFromMask`/`ToMask`,
+  sidecar `/prove` with `valuesA`/`saltSeedA`/`allowedFields`/`minChanged`.
 
 ## Security status
 

@@ -56,7 +56,7 @@ describe('trust-root consistency', () => {
     const raw = JSON.parse(readFileSync(CRS_REGISTRY_PATH, 'utf8'));
     raw.validators = raw.validators.map((validator: any) => ({
       ...validator,
-      vk: daypassPredicateDevArtifacts(validator.op).verificationKeyHex,
+      vk: daypassPredicateDevArtifacts(validator.op, validator.treeVersion ?? 1).verificationKeyHex,
     }));
     const swapped = daypassValidatorRegistryFromJson(raw);
     assert.throws(() => validateDaypassTrustRoots(ARTIFACTS_DIR, swapped), /different trusted setups/);
@@ -170,7 +170,7 @@ describe('sidecar HTTP hardening', () => {
       const health = await (await fetch(`${base}/health`)).json() as any;
       assert.equal(health.operators.length, registry!.validators.length);
       for (const [i, validator] of registry!.validators.entries()) {
-        assert.deepEqual(health.operators[i], { op: validator.op, scriptHash: validator.scriptHash });
+        assert.deepEqual(health.operators[i], { op: validator.op, scriptHash: validator.scriptHash, treeVersion: validator.treeVersion });
       }
     } finally {
       server.close();

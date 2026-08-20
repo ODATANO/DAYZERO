@@ -14,6 +14,14 @@ export interface PoseidonFieldTreeConfig<FieldName extends string = string> {
   minValue?: bigint;
   maxValue?: bigint;
   maxDepth?: number;
+  /**
+   * Salted leaves (tree v2): per-slot salt derivation. When set, every leaf
+   * (including empty slots) becomes H(H(fieldKey, value), salt_i), which
+   * removes the offline dictionary attack on a public root over small value
+   * domains. The salt is commitment-opening material: rebuilding the same
+   * root requires the same salts.
+   */
+  slotSalt?: (index: number) => bigint;
 }
 
 export interface PoseidonFieldProof<FieldName extends string = string> {
@@ -23,11 +31,23 @@ export interface PoseidonFieldProof<FieldName extends string = string> {
   siblings: bigint[];
   /** Position of the current node at each level: 0 = left, 1 = right. */
   pathBits: number[];
+  /** Per-slot salt (salted trees only); private witness of every proof. */
+  salt?: bigint;
 }
 
 export interface PoseidonFieldTree<FieldName extends string = string> {
   root: bigint;
   levels: bigint[][];
+  /**
+   * Pre-salt leaf per slot: `emptyLeaf` for empty slots, else
+   * `H(fieldKey, value)`. On unsalted trees this equals `levels[0]`; on
+   * salted trees `levels[0][i] = H(innerLeaves[i], salts[i])`. The full
+   * (innerLeaves, salts) pair is the tree's OPENING, witness material for
+   * cross-root comparison proofs.
+   */
+  innerLeaves: bigint[];
+  /** Per-slot salts (salted trees only, aligned with innerLeaves). */
+  salts: Array<bigint | undefined>;
   proofFor(fieldName: FieldName | string): PoseidonFieldProof<FieldName> | null;
 }
 
@@ -81,11 +101,22 @@ export function buildPoseidonFieldTree<FieldName extends string>(
   }
 
   const emptyLeaf = config.emptyLeaf ?? poseidonHash(config.params, 0n, 0n);
+  const salts: Array<bigint | undefined> = [];
+  const innerLeaves: bigint[] = [];
   const levels: bigint[][] = [[]];
   for (let i = 0; i < leafCount; i++) {
     const field = config.fields[i];
     const value = field === undefined ? undefined : normalized.get(field);
-    levels[0].push(value === undefined ? emptyLeaf : poseidonHash(config.params, config.fieldKey(field), value));
+    const inner = value === undefined ? emptyLeaf : poseidonHash(config.params, config.fieldKey(field), value);
+    innerLeaves.push(inner);
+    if (config.slotSalt) {
+      const salt = config.slotSalt(i);
+      salts.push(salt);
+      levels[0].push(poseidonHash(config.params, inner, salt));
+    } else {
+      salts.push(undefined);
+      levels[0].push(inner);
+    }
   }
 
   for (let d = 0; d < config.depth; d++) {
@@ -100,6 +131,8 @@ export function buildPoseidonFieldTree<FieldName extends string>(
   return {
     root: levels[config.depth][0],
     levels,
+    innerLeaves,
+    salts: [...salts],
     proofFor(fieldName: FieldName | string): PoseidonFieldProof<FieldName> | null {
       if (!fieldSet.has(fieldName)) return null;
       const field = fieldName as FieldName;
@@ -114,7 +147,12 @@ export function buildPoseidonFieldTree<FieldName extends string>(
         siblings.push(levels[d][bit === 0 ? node + 1 : node - 1]);
         node = Math.floor(node / 2);
       }
-      return { fieldName: field, leafValue, fieldKey: config.fieldKey(field), siblings, pathBits };
+      const index = config.fields.indexOf(field);
+      const salt = salts[index];
+      return {
+        fieldName: field, leafValue, fieldKey: config.fieldKey(field), siblings, pathBits,
+        ...(salt !== undefined ? { salt } : {}),
+      };
     },
   };
 }

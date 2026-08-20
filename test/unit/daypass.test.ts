@@ -16,6 +16,7 @@ import {
   daypassValidator,
   daypassValidatorRegistryFromJson,
   emptyDaypassPoseidonRoot,
+  type DaypassPredicateProofResponse,
 } from '../../src';
 
 const VALUES = {
@@ -94,7 +95,7 @@ describe('DAYPASS Poseidon adapter', () => {
 
   it('renders /commit-compatible decimal roots', () => {
     const tree = buildDaypassPoseidonTree(VALUES);
-    assert.deepEqual(daypassCommit({ values: VALUES }), { poseidonRoot: tree.root.toString() });
+    assert.deepEqual(daypassCommit({ values: VALUES }), { poseidonRoot: tree.root.toString(), treeVersion: 1 });
   });
 
   it('derives the predicate asset name from the public inputs', async () => {
@@ -120,7 +121,7 @@ describe('DAYPASS Poseidon adapter', () => {
       sourceField: 'capacityKwh',
       threshold: '60000',
       op: 'greaterOrEqual',
-    });
+    }) as DaypassPredicateProofResponse;
 
     assert.equal(result.poseidonRoot, tree.root.toString());
     assert.equal(result.fieldKey, proof.fieldKeyFe.toString());
@@ -203,6 +204,7 @@ describe('DAYPASS sidecar HTTP surface', () => {
       cborHex: 'deadbeef',
       scriptHash,
       op: 'greaterOrEqual',
+      treeVersion: 1,
       vk,
     });
 
@@ -221,6 +223,7 @@ describe('DAYPASS sidecar HTTP surface', () => {
         cborHex: 'deadbeef',
         scriptHash,
         op: 'greaterOrEqual',
+        treeVersion: 1,
         vk,
       });
 

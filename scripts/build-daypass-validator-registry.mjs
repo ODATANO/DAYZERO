@@ -29,7 +29,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildDaypassPredicateCircuit, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
+import { daypassCircuitFor, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
 import { daypassPlutusV3ScriptHash, daypassValidatorRegistryFromJson } from '../src/daypass/validator-artifact';
 import { setupGroth16, provingKeyToJson } from '../src/groth16/crs';
 import { verificationKeyToCompressed } from '../src/groth16/verify';
@@ -63,39 +63,51 @@ aiken(['build']);
 
 mkdirSync(artifactsDir, { recursive: true });
 
-function verificationKeyFor(op) {
-  if (!crsMode) return daypassPredicateDevArtifacts(op).verificationKeyHex;
+function verificationKeyFor(op, treeVersion = 1) {
+  if (!crsMode) return daypassPredicateDevArtifacts(op, treeVersion).verificationKeyHex;
   // An existing setup artifact is REUSED unless --fresh is given: the VK (and
   // with it the proving key) stays stable, only the validator script changes,
   // so a policy-code update yields new policyIds WITHOUT a new trusted setup.
-  const existingPath = daypassSetupArtifactPath(artifactsDir, op);
+  const existingPath = daypassSetupArtifactPath(artifactsDir, op, treeVersion);
   if (!process.argv.includes('--fresh') && existsSync(existingPath)) {
     const existing = JSON.parse(readFileSync(existingPath, 'utf8'));
     if (existing.kind !== 'daypass-groth16-setup' || !existing.verificationKey) {
       throw new Error(`${existingPath} is not a daypass-groth16-setup artifact`);
     }
-    console.log(`${op}: reusing the existing setup ${existingPath} (VK unchanged; pass --fresh for a new one)`);
+    console.log(`${op}@v${treeVersion}: reusing the existing setup ${existingPath} (VK unchanged; pass --fresh for a new one)`);
     return existing.verificationKey;
   }
-  console.log(`${op}: running fresh CRS setup (this takes ~30-60s)...`);
-  const circuit = buildDaypassPredicateCircuit(op);
+  console.log(`${op}@v${treeVersion}: running fresh CRS setup (this takes ~30-60s)...`);
+  const circuit = daypassCircuitFor(op, treeVersion);
   const { provingKey, verificationKey } = setupGroth16(circuit.r1cs);
   const vkHex = verificationKeyToCompressed(verificationKey);
-  const setupPath = daypassSetupArtifactPath(artifactsDir, op);
+  const setupPath = daypassSetupArtifactPath(artifactsDir, op, treeVersion);
   writeFileSync(setupPath, JSON.stringify({
     kind: 'daypass-groth16-setup',
     version: 1,
     op,
+    treeVersion,
     provingKey: provingKeyToJson(provingKey),
     verificationKey: vkHex,
   }));
-  console.log(`${op}: wrote ${setupPath} (secret-free proving key)`);
+  console.log(`${op}@v${treeVersion}: wrote ${setupPath} (secret-free proving key)`);
   return vkHex;
 }
 
 const validators = [];
+// one entry per (operator, tree version): v1 = legacy unsalted, v2 = salted
+// leaves + string slots. Same Aiken code for all of them (the policy is
+// VK-parameterized only), so a v2 entry is just a new VK application.
+const targets = [];
 for (const op of ['lessOrEqual', 'greaterOrEqual']) {
-  const vk = verificationKeyFor(op);
+  targets.push({ op, treeVersion: 1 }, { op, treeVersion: 2 });
+}
+// membership is tree-v2-only (string slots + salted leaves)
+targets.push({ op: 'membership', treeVersion: 2 });
+// cross-root comparison is tree-v2-only (both openings are salted)
+targets.push({ op: 'comparison', treeVersion: 2 });
+for (const { op, treeVersion } of targets) {
+  const vk = verificationKeyFor(op, treeVersion);
   const params = [
     cborBytes(vk.alpha),
     cborBytes(vk.beta),
@@ -106,7 +118,7 @@ for (const op of ['lessOrEqual', 'greaterOrEqual']) {
 
   let blueprint = join(contractDir, 'plutus.json');
   for (const [i, param] of params.entries()) {
-    const next = join(contractDir, `build/apply-${op}-${i}.json`);
+    const next = join(contractDir, `build/apply-${op}-v${treeVersion}-${i}.json`);
     aiken([
       'blueprint', 'apply',
       '-i', blueprint,
@@ -132,11 +144,12 @@ for (const op of ['lessOrEqual', 'greaterOrEqual']) {
     kind: 'daypass-validator-artifact',
     version: 1,
     op,
+    treeVersion,
     cborHex: validator.compiledCode,
     scriptHash: validator.hash,
     vk,
   });
-  console.log(`${op}: policyId ${validator.hash} (${validator.compiledCode.length / 2} bytes, hash cross-checked)`);
+  console.log(`${op}@v${treeVersion}: policyId ${validator.hash} (${validator.compiledCode.length / 2} bytes, hash cross-checked)`);
 }
 
 const registry = { kind: 'daypass-validator-registry', version: 1, validators };

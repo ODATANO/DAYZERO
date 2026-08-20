@@ -165,6 +165,34 @@ DAYZERO now returns a real Groth16 dev proof for the DAYPASS predicate circuit.
 It is useful for integration and replacement testing, but it still uses
 `setupGroth16Dev` and must not be treated as a production trusted setup.
 
+Two further operators (tree v2 only, `saltSeed` mandatory):
+
+`op: "membership"` proves the hidden value of `sourceField` is a member of a
+PUBLISHED allow-list. Additional request field `setValues` (the list, in
+catalog order); the response replaces `threshold` with `setRoot`.
+
+`op: "comparison"` proves the relation between TWO anchored versions:
+outside the allowed slot mask nothing changed, and at least `minChanged`
+in-mask slots DID change. Request:
+
+```json
+{
+  "op": "comparison",
+  "valuesA": { "...": "..." },
+  "saltSeedA": "...older version's 32-byte hex seed...",
+  "values": { "...": "..." },
+  "saltSeed": "...current version's seed...",
+  "allowedFields": ["recycledContentPct"],
+  "minChanged": 1
+}
+```
+
+The response carries `poseidonRootA`, `poseidonRootB`, `comparisonSpec`
+(packed public claim parameter `allowedMask * 2^16 + minChanged`, the third
+datum slot), `allowedMask`, `minChanged`, `changedCount` and the usual
+proof/datum fields. The (A, B) order is part of the claim. Integrity or
+count violations reject with an honest reason before any proving work.
+
 ### `GET /validator?op=lessOrEqual|greaterOrEqual`
 
 Expected response shape:

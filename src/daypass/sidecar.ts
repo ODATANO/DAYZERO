@@ -1,8 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { verificationKeyFromCompressed, verificationKeyToCompressed, type VerificationKeyHex } from '../groth16/verify';
-import { buildDaypassPoseidonTree, type DaypassScaledValues } from './poseidon-tree';
-import { daypassSetupArtifactPath, proveDaypassPredicate, type DaypassPredicateProofResponse } from './predicate';
+import { buildDaypassPoseidonTree, buildDaypassPoseidonTreeV2, type DaypassScaledValues, type DaypassValuesV2 } from './poseidon-tree';
+import {
+  daypassSetupArtifactPath,
+  proveDaypassComparison,
+  proveDaypassMembership,
+  proveDaypassPredicate,
+  type DaypassComparisonProofResponse,
+  type DaypassMembershipProofResponse,
+  type DaypassPredicateProofResponse,
+} from './predicate';
+import type { DaypassSetValue } from './membership-set';
 import {
   daypassValidatorFromRegistry,
   daypassValidatorRegistryFromJson,
@@ -11,11 +20,14 @@ import {
 } from './validator-artifact';
 
 export interface DaypassCommitRequest {
-  values?: DaypassScaledValues;
+  values?: DaypassScaledValues | DaypassValuesV2;
+  /** Present -> tree v2 (salted leaves + string slots); 32-byte hex seed. */
+  saltSeed?: string;
 }
 
 export interface DaypassCommitResponse {
   poseidonRoot: string;
+  treeVersion: 1 | 2;
 }
 
 export interface DaypassHealthResponse {
@@ -28,24 +40,39 @@ export interface DaypassHealthResponse {
   };
   pathBitConvention: 'direct';
   prover: 'groth16-dev' | 'groth16-crs';
+  /** Salted tree v2 (saltSeed on /commit and /prove) is available. */
+  saltedLeaves: true;
   /** Operators served by /validator with their on-chain policyIds. */
-  operators: Array<Pick<DaypassValidatorArtifact, 'op' | 'scriptHash'>>;
+  operators: Array<Pick<DaypassValidatorArtifact, 'op' | 'scriptHash' | 'treeVersion'>>;
 }
 
 export interface DaypassProveRequest {
-  values?: DaypassScaledValues;
+  values?: DaypassScaledValues | DaypassValuesV2;
   sourceField?: string;
   threshold?: bigint | number | string;
   thresholdScaled?: bigint | number | string;
   op?: string;
+  /** Present -> tree v2 (salted leaves); MUST match the anchored root's seed. */
+  saltSeed?: string;
+  /** op 'membership' only: the published allow-list in catalog order. */
+  setValues?: readonly DaypassSetValue[];
+  /** op 'comparison' only: the OLDER version's value map and salt seed
+   * (`values`/`saltSeed` carry the CURRENT version). */
+  valuesA?: DaypassValuesV2;
+  saltSeedA?: string;
+  /** op 'comparison' only: field names whose slots MAY change. */
+  allowedFields?: readonly string[];
+  /** op 'comparison' only: at least this many in-mask slots changed (default 0). */
+  minChanged?: number;
 }
 
 export interface DaypassValidatorRequest {
   op?: string;
+  treeVersion?: 1 | 2 | string;
 }
 
 export type DaypassValidatorResponse =
-  Pick<DaypassValidatorArtifact, 'cborHex' | 'scriptHash' | 'op' | 'vk'>;
+  Pick<DaypassValidatorArtifact, 'cborHex' | 'scriptHash' | 'op' | 'treeVersion' | 'vk'>;
 
 export interface DaypassSidecarOptions {
   validatorRegistry?: DaypassValidatorRegistry | null;
@@ -78,7 +105,16 @@ function sidecarEnvFromProcess(): DaypassSidecarEnv {
 }
 
 export function daypassCommit(input: DaypassCommitRequest): DaypassCommitResponse {
-  return { poseidonRoot: buildDaypassPoseidonTree(input.values ?? {}).root.toString() };
+  if (input.saltSeed) {
+    return {
+      poseidonRoot: buildDaypassPoseidonTreeV2(input.values ?? {}, input.saltSeed).root.toString(),
+      treeVersion: 2,
+    };
+  }
+  return {
+    poseidonRoot: buildDaypassPoseidonTree((input.values ?? {}) as DaypassScaledValues).root.toString(),
+    treeVersion: 1,
+  };
 }
 
 export function daypassHealth(validatorRegistry: DaypassValidatorRegistry | null = null): DaypassHealthResponse {
@@ -93,33 +129,68 @@ export function daypassHealth(validatorRegistry: DaypassValidatorRegistry | null
     },
     pathBitConvention: 'direct',
     prover: crs ? 'groth16-crs' : 'groth16-dev',
-    operators: validatorRegistry?.validators.map(({ op, scriptHash }) => ({ op, scriptHash })) ?? [],
+    saltedLeaves: true,
+    operators: validatorRegistry?.validators.map(({ op, scriptHash, treeVersion }) => ({ op, scriptHash, treeVersion })) ?? [],
   };
 }
 
-export function daypassProve(input: DaypassProveRequest): Promise<DaypassPredicateProofResponse> {
+export function daypassProve(
+  input: DaypassProveRequest,
+): Promise<DaypassPredicateProofResponse | DaypassMembershipProofResponse | DaypassComparisonProofResponse> {
+  if (!input.op) throw new Error('op is required');
+  if (input.op === 'comparison') {
+    if (!input.allowedFields) throw new Error('comparison proofs require allowedFields (the allowed mask)');
+    if (!input.saltSeedA || !input.saltSeed) {
+      throw new Error('comparison proofs require saltSeedA (older version) and saltSeed (current version)');
+    }
+    return proveDaypassComparison({
+      valuesA: (input.valuesA ?? {}) as DaypassValuesV2,
+      saltSeedA: input.saltSeedA,
+      valuesB: (input.values ?? {}) as DaypassValuesV2,
+      saltSeedB: input.saltSeed,
+      allowedFields: input.allowedFields,
+      minChanged: input.minChanged ?? 0,
+    });
+  }
   if (!input.sourceField) throw new Error('sourceField is required');
+  if (input.op === 'membership') {
+    if (!input.setValues?.length) throw new Error('membership proofs require setValues (the published allow-list)');
+    if (!input.saltSeed) throw new Error('membership proofs require a saltSeed (tree v2)');
+    return proveDaypassMembership({
+      values: (input.values ?? {}) as DaypassValuesV2,
+      sourceField: input.sourceField,
+      setValues: input.setValues,
+      saltSeed: input.saltSeed,
+    });
+  }
   const threshold = input.threshold ?? input.thresholdScaled;
   if (threshold == null) throw new Error('threshold is required');
-  if (!input.op) throw new Error('op is required');
   return proveDaypassPredicate({
     values: input.values ?? {},
     sourceField: input.sourceField,
     threshold,
     op: input.op,
+    ...(input.saltSeed ? { saltSeed: input.saltSeed } : {}),
   });
+}
+
+function parseTreeVersion(raw: DaypassValidatorRequest['treeVersion']): 1 | 2 {
+  if (raw === undefined || raw === 1 || raw === '1') return 1;
+  if (raw === 2 || raw === '2') return 2;
+  throw new Error(`treeVersion must be 1 or 2, got ${String(raw)}`);
 }
 
 export function daypassValidator(
   input: DaypassValidatorRequest,
   registry: DaypassValidatorRegistry | null = null,
 ): DaypassValidatorResponse | null {
-  const artifact = daypassValidatorFromRegistry(registry, input.op ?? 'lessOrEqual');
+  const artifact = daypassValidatorFromRegistry(registry, input.op ?? 'lessOrEqual', parseTreeVersion(input.treeVersion));
   if (!artifact) return null;
   return {
     cborHex: artifact.cborHex,
     scriptHash: artifact.scriptHash,
     op: artifact.op,
+    treeVersion: artifact.treeVersion,
     vk: artifact.vk,
   };
 }
@@ -195,7 +266,10 @@ export function createDaypassSidecarServer(options: DaypassSidecarOptions = {}) 
         return;
       }
       if (req.method === 'GET' && url.pathname === '/validator') {
-        const validator = daypassValidator({ op: url.searchParams.get('op') ?? undefined }, validatorRegistry);
+        const validator = daypassValidator({
+          op: url.searchParams.get('op') ?? undefined,
+          treeVersion: url.searchParams.get('treeVersion') ?? undefined,
+        }, validatorRegistry);
         if (!validator) {
           sendJson(res, 501, { error: 'DAYZERO verifier-policy artifact is not configured for this operator' });
           return;
@@ -220,7 +294,7 @@ export function createDaypassSidecarServer(options: DaypassSidecarOptions = {}) 
  */
 export function validateDaypassTrustRoots(crsDir: string, registry: DaypassValidatorRegistry): void {
   for (const validator of registry.validators) {
-    const path = daypassSetupArtifactPath(crsDir, validator.op);
+    const path = daypassSetupArtifactPath(crsDir, validator.op, validator.treeVersion);
     let setupVkRaw: VerificationKeyHex;
     try {
       const setup = JSON.parse(readFileSync(path, 'utf8')) as { kind?: string; verificationKey?: VerificationKeyHex };

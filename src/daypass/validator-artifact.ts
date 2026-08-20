@@ -1,17 +1,19 @@
 import { blake2b } from '@noble/hashes/blake2';
-import { normalizeFieldThresholdOperator, type FieldThresholdOperator } from '../groth16/predicates/field-threshold';
+import { normalizeDaypassOperator, type DaypassOperator } from './predicate';
 import {
   verificationKeyFromCompressed,
   verificationKeyToCompressed,
   type VerificationKeyHex,
 } from '../groth16/verify';
 
-export type DaypassValidatorOperator = FieldThresholdOperator;
+export type DaypassValidatorOperator = DaypassOperator;
 
 export interface DaypassValidatorArtifact {
   kind: 'daypass-validator-artifact';
   version: 1;
   op: DaypassValidatorOperator;
+  /** Poseidon tree generation the circuit hashes (absent = 1, legacy). */
+  treeVersion: 1 | 2;
   cborHex: string;
   scriptHash: string;
   vk: VerificationKeyHex;
@@ -85,9 +87,13 @@ export function normalizeDaypassValidatorArtifact(
   if (raw.version !== undefined && raw.version !== 1) {
     throw new Error('validator.version must be 1');
   }
-  const op = normalizeFieldThresholdOperator(String(raw.op ?? expectedOp ?? ''));
-  if (expectedOp !== undefined && op !== normalizeFieldThresholdOperator(expectedOp)) {
+  const op = normalizeDaypassOperator(String(raw.op ?? expectedOp ?? ''));
+  if (expectedOp !== undefined && op !== normalizeDaypassOperator(String(expectedOp))) {
     throw new Error(`validator op ${op} does not match expected ${expectedOp}`);
+  }
+  const treeVersionRaw = raw.treeVersion ?? 1;
+  if (treeVersionRaw !== 1 && treeVersionRaw !== 2) {
+    throw new Error(`validator.treeVersion must be 1 or 2, got ${String(treeVersionRaw)}`);
   }
   const cborHex = cleanHex(raw.cborHex, 'validator.cborHex');
   const scriptHash = cleanHex(raw.scriptHash, 'validator.scriptHash', 28);
@@ -102,6 +108,7 @@ export function normalizeDaypassValidatorArtifact(
     kind: 'daypass-validator-artifact',
     version: 1,
     op,
+    treeVersion: treeVersionRaw,
     cborHex,
     scriptHash,
     vk: normalizeVk(raw.vk),
@@ -118,10 +125,11 @@ export function daypassValidatorRegistryFromJson(value: unknown): DaypassValidat
   }
   if (!Array.isArray(raw.validators)) throw new Error('validatorRegistry.validators must be an array');
   const validators = raw.validators.map((validator, i) => normalizeDaypassValidatorArtifact(validator, undefined));
-  const seen = new Set<DaypassValidatorOperator>();
+  const seen = new Set<string>();
   for (const validator of validators) {
-    if (seen.has(validator.op)) throw new Error(`duplicate validator artifact for ${validator.op}`);
-    seen.add(validator.op);
+    const key = `${validator.op}@v${validator.treeVersion}`;
+    if (seen.has(key)) throw new Error(`duplicate validator artifact for ${key}`);
+    seen.add(key);
   }
   if (validators.length < 1) throw new Error('validatorRegistry.validators must not be empty');
   return { kind: 'daypass-validator-registry', version: 1, validators };
@@ -130,8 +138,11 @@ export function daypassValidatorRegistryFromJson(value: unknown): DaypassValidat
 export function daypassValidatorFromRegistry(
   registry: DaypassValidatorRegistry | null | undefined,
   op: DaypassValidatorOperator | string,
+  treeVersion: 1 | 2 = 1,
 ): DaypassValidatorArtifact | null {
   if (!registry) return null;
-  const normalized = normalizeFieldThresholdOperator(op);
-  return registry.validators.find((validator) => validator.op === normalized) ?? null;
+  const normalized = normalizeDaypassOperator(String(op));
+  return registry.validators.find(
+    (validator) => validator.op === normalized && validator.treeVersion === treeVersion,
+  ) ?? null;
 }

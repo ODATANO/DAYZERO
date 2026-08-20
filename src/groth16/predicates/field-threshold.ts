@@ -12,6 +12,13 @@ export interface FieldThresholdPredicateConfig {
   valueBits: number;
   op: FieldThresholdOperator;
   prefix?: string;
+  /**
+   * Salted leaves (tree v2): the leaf becomes H(H(fieldKey, value), salt)
+   * with the salt as an additional PRIVATE input. Public inputs stay
+   * identical, so the on-chain policy code is unchanged (only the VK, and
+   * with it the policyId, differs).
+   */
+  salted?: boolean;
 }
 
 export interface FieldThresholdPredicateWitnessInput {
@@ -22,6 +29,8 @@ export interface FieldThresholdPredicateWitnessInput {
   isCompliant?: FieldThresholdScalar | boolean;
   siblings: readonly FieldThresholdScalar[];
   pathBits: readonly FieldThresholdScalar[];
+  /** Required for salted circuits; rejected otherwise. */
+  salt?: FieldThresholdScalar;
 }
 
 export interface FieldThresholdPredicateCircuit {
@@ -38,6 +47,8 @@ export interface FieldThresholdPredicateCircuit {
     value: CircuitWire;
     siblings: CircuitWire[];
     pathBits: CircuitWire[];
+    /** Present on salted (v2) circuits only. */
+    salt?: CircuitWire;
   };
   witness(input: FieldThresholdPredicateWitnessInput): bigint[];
 }
@@ -75,7 +86,7 @@ function assertShape(config: FieldThresholdPredicateConfig): Required<FieldThres
   if (config.op !== 'lessOrEqual' && config.op !== 'greaterOrEqual') {
     throw new Error(`unsupported threshold operator: ${config.op}`);
   }
-  return { ...config, prefix: config.prefix ?? 'field_threshold' };
+  return { ...config, prefix: config.prefix ?? 'field_threshold', salted: config.salted ?? false };
 }
 
 export function normalizeFieldThresholdOperator(op: string): FieldThresholdOperator {
@@ -105,6 +116,7 @@ export function buildFieldThresholdPredicateCircuit(
   const isCompliant = builder.publicInput('isCompliant');
 
   const value = builder.privateInput('value');
+  const salt = config.salted ? builder.privateInput(`${config.prefix}_salt`) : null;
   const siblings = Array.from(
     { length: config.treeDepth },
     (_, i) => builder.privateInput(`${config.prefix}_sibling_${i}`),
@@ -114,9 +126,12 @@ export function buildFieldThresholdPredicateCircuit(
     (_, i) => builder.privateInput(`${config.prefix}_path_bit_${i}`),
   );
 
-  const leaf = poseidonHashGadget(builder, config.params, fieldKey, value, {
+  const innerLeaf = poseidonHashGadget(builder, config.params, fieldKey, value, {
     prefix: `${config.prefix}_leaf`,
   });
+  const leaf = salt
+    ? poseidonHashGadget(builder, config.params, innerLeaf, salt, { prefix: `${config.prefix}_salted_leaf` })
+    : innerLeaf;
   const computedRoot = poseidonMerkleRootGadget(builder, config.params, leaf, siblings, pathBits, {
     prefix: `${config.prefix}_merkle`,
   });
@@ -133,7 +148,7 @@ export function buildFieldThresholdPredicateCircuit(
     builder,
     r1cs,
     publicWires: { poseidonRoot, fieldKey, threshold, isCompliant },
-    privateWires: { value, siblings, pathBits },
+    privateWires: { value, siblings, pathBits, ...(salt ? { salt } : {}) },
     witness(witnessInput: FieldThresholdPredicateWitnessInput): bigint[] {
       if (witnessInput.siblings.length !== config.treeDepth) {
         throw new Error(`expected ${config.treeDepth} siblings, got ${witnessInput.siblings.length}`);
@@ -152,6 +167,12 @@ export function buildFieldThresholdPredicateCircuit(
         isCompliant: isCompliantValue,
         value: witnessInput.value,
       };
+      if (salt) {
+        if (witnessInput.salt == null) throw new Error('salted circuit requires a salt witness');
+        values[salt.name] = witnessInput.salt;
+      } else if (witnessInput.salt != null) {
+        throw new Error('unsalted circuit does not take a salt witness');
+      }
       for (const [i, sibling] of witnessInput.siblings.entries()) values[siblings[i].name] = sibling;
       for (const [i, pathBit] of witnessInput.pathBits.entries()) values[pathBits[i].name] = pathBit;
       return builder.witness(values);
