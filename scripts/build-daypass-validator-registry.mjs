@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { daypassCircuitFor, daypassPredicateDevArtifacts, daypassSetupArtifactPath } from '../src/daypass/predicate';
 import { daypassPlutusV3ScriptHash, daypassValidatorRegistryFromJson } from '../src/daypass/validator-artifact';
-import { setupGroth16, provingKeyToJson } from '../src/groth16/crs';
+import { setupGroth16, provingKeyToJson, provingKeyFromJson } from '../src/groth16/crs';
 import { verificationKeyToCompressed } from '../src/groth16/verify';
 
 const crsMode = process.argv.includes('--crs');
@@ -75,6 +75,12 @@ function verificationKeyFor(op, treeVersion = 1) {
       throw new Error(`${existingPath} is not a daypass-groth16-setup artifact`);
     }
     console.log(`${op}@v${treeVersion}: reusing the existing setup ${existingPath} (VK unchanged; pass --fresh for a new one)`);
+    // Same points, uncompressed encoding: servers then load the key without square roots.
+    if (existing.provingKey?.encoding !== 'uncompressed') {
+      console.log(`${op}@v${treeVersion}: re-encoding the proving key uncompressed (one full checked load)...`);
+      const provingKey = provingKeyFromJson(existing.provingKey);
+      writeFileSync(existingPath, JSON.stringify({ ...existing, provingKey: provingKeyToJson(provingKey, { encoding: 'uncompressed' }) }));
+    }
     return existing.verificationKey;
   }
   console.log(`${op}@v${treeVersion}: running fresh CRS setup (this takes ~30-60s)...`);
@@ -87,7 +93,7 @@ function verificationKeyFor(op, treeVersion = 1) {
     version: 1,
     op,
     treeVersion,
-    provingKey: provingKeyToJson(provingKey),
+    provingKey: provingKeyToJson(provingKey, { encoding: 'uncompressed' }),
     verificationKey: vkHex,
   }));
   console.log(`${op}@v${treeVersion}: wrote ${setupPath} (secret-free proving key)`);

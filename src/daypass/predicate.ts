@@ -10,7 +10,7 @@ import {
   type FieldThresholdPredicateCircuit,
 } from '../groth16/predicates/field-threshold';
 import { proveGroth16Dev, setupGroth16Dev, type Groth16DevProofResult, type Groth16DevSetup } from '../groth16/prove';
-import { proveGroth16, provingKeyFromJson, type Groth16ProvingKeyJson } from '../groth16/crs';
+import { proveGroth16, provingKeyFromJson, type Groth16ProvingKeyJson, type ProvingKeyFromJsonOptions } from '../groth16/crs';
 import { createGroth16WorkerProver } from '../groth16/worker-prover';
 import { r1csToJson } from '../groth16/artifacts';
 import {
@@ -338,6 +338,11 @@ export function daypassSetupArtifactPath(
     : `daypass-groth16-setup.${normalized}.json`);
 }
 
+/** DAYZERO_PROVING_KEY_SKIP_SUBGROUP_CHECK=1 loads uncompressed proving keys without the subgroup check. */
+function daypassProvingKeyOptionsFromEnv(): ProvingKeyFromJsonOptions {
+  return { skipSubgroupCheck: process.env.DAYZERO_PROVING_KEY_SKIP_SUBGROUP_CHECK === '1' };
+}
+
 /**
  * Load a CRS proving source from a setup artifact directory
  * (`daypass-groth16-setup.<op>.json`, written by
@@ -350,6 +355,7 @@ export function loadDaypassCrsSource(
   dir: string,
   op: DaypassOperator | string,
   treeVersion: DaypassTreeVersion = 1,
+  options: ProvingKeyFromJsonOptions = daypassProvingKeyOptionsFromEnv(),
 ): DaypassProvingSource {
   const normalized = normalizeDaypassOperator(String(op));
   const version = normalizeTreeVersion(treeVersion);
@@ -366,7 +372,7 @@ export function loadDaypassCrsSource(
   if (normalizeTreeVersion(raw.treeVersion ?? 1) !== version) {
     throw new Error(`${path} is for tree v${raw.treeVersion ?? 1}, expected v${version}`);
   }
-  const provingKey = provingKeyFromJson(raw.provingKey);
+  const provingKey = provingKeyFromJson(raw.provingKey, options);
   const verificationKey = verificationKeyFromCompressed(raw.verificationKey as VerificationKeyHex);
 
   const circuit = daypassCircuitFor(normalized, version);

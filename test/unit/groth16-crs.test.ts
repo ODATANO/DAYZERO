@@ -5,7 +5,18 @@ import { poseidonHashGadget } from '../../src/groth16/gadgets/poseidon';
 import { createGroth16Prover, provingKeyFromJson, provingKeyToJson, proveGroth16, setupGroth16 } from '../../src/groth16/crs';
 import { proveGroth16Dev, setupGroth16Dev } from '../../src/groth16/prove';
 import { verifyGroth16 } from '../../src/groth16/verify';
-import { g1Compress, g2Compress, bytesToHex } from '../../src/groth16/points';
+import { bls12_381 } from '@noble/curves/bls12-381';
+import {
+  G1,
+  G2,
+  g1Compress,
+  g2Compress,
+  g1FromUncompressed,
+  g2FromUncompressed,
+  g1Uncompressed,
+  g2Uncompressed,
+  bytesToHex,
+} from '../../src/groth16/points';
 import { POSEIDON_BLS12_381_T3 } from '../../src/poseidon/params-bls12-381-t3';
 import { poseidonHash } from '../../src/poseidon/poseidon';
 
@@ -168,5 +179,116 @@ describe('groth16 CRS setup + point-based prover', () => {
     assert.notEqual(bytesToHex(g1Compress(p1.proof.a)), bytesToHex(g1Compress(p2.proof.a)));
     assert.equal(verifyGroth16(verificationKey, p1.proof, p1.publicInputs), true);
     assert.equal(verifyGroth16(verificationKey, p2.proof, p2.publicInputs), true);
+  });
+});
+
+describe('groth16 proving key: uncompressed encoding', () => {
+  it('round-trips an uncompressed key, with and without the subgroup check, and still proves', () => {
+    const { builder, r1cs } = cubeCircuit();
+    const witness = builder.witness({ z: 27n, x: 3n });
+    const { provingKey, verificationKey } = setupGroth16(r1cs);
+
+    const json = provingKeyToJson(provingKey, { encoding: 'uncompressed' });
+    assert.equal(json.encoding, 'uncompressed');
+    assert.equal(json.alphaG1.length, 192);
+    assert.equal(json.betaG2.length, 384);
+    const text = JSON.stringify(json);
+
+    for (const skipSubgroupCheck of [false, true]) {
+      const restored = provingKeyFromJson(JSON.parse(text), { skipSubgroupCheck });
+      // Same points as the compressed form, including identity entries.
+      assert.deepEqual(provingKeyToJson(restored), provingKeyToJson(provingKey));
+      const { proof, publicInputs } = proveGroth16(restored, witness);
+      assert.equal(verifyGroth16(verificationKey, proof, publicInputs), true);
+    }
+  });
+
+  it('keeps compressed as the default encoding', () => {
+    const { r1cs } = cubeCircuit();
+    const json = provingKeyToJson(setupGroth16(r1cs).provingKey);
+    assert.equal('encoding' in json, false);
+    assert.equal(json.alphaG1.length, 96);
+  });
+
+  it('rejects unknown encodings and points that do not match the declared encoding', () => {
+    const { r1cs } = cubeCircuit();
+    const { provingKey } = setupGroth16(r1cs);
+    const unknown = { ...provingKeyToJson(provingKey), encoding: 'binary' };
+    assert.throws(() => provingKeyFromJson(unknown), /unknown point encoding: binary/);
+    const mismatched = { ...provingKeyToJson(provingKey), encoding: 'uncompressed' };
+    assert.throws(() => provingKeyFromJson(mismatched), /uncompressed G1 must be 96 bytes/);
+  });
+});
+
+describe('uncompressed point decoding', () => {
+  const Fp = bls12_381.fields.Fp;
+  const Fp2 = bls12_381.fields.Fp2;
+
+  // noble's encoder refuses points outside the subgroup, so build the bytes directly.
+  const be = (v: bigint) => Uint8Array.from(Buffer.from(v.toString(16).padStart(96, '0'), 'hex'));
+  const concat = (...parts: Uint8Array[]) => Uint8Array.from(Buffer.concat(parts));
+
+  /** A point on the G1 curve outside the prime-order subgroup. */
+  function g1OffSubgroup(): Uint8Array {
+    for (let x = 1n; ; x++) {
+      const y = (() => { try { return Fp.sqrt(bls12_381.G1.weierstrassEquation(x)); } catch { return undefined; } })();
+      if (y === undefined) continue;
+      if (!G1.fromAffine({ x, y }).isTorsionFree()) return concat(be(x), be(y));
+    }
+  }
+
+  /** A point on the G2 curve outside the prime-order subgroup. */
+  function g2OffSubgroup(): Uint8Array {
+    for (let c0 = 1n; ; c0++) {
+      const x = Fp2.fromBigTuple([c0, 1n]);
+      const y = (() => { try { return Fp2.sqrt(bls12_381.G2.weierstrassEquation(x)); } catch { return undefined; } })();
+      if (y === undefined || !Fp2.eql(Fp2.sqr(y), bls12_381.G2.weierstrassEquation(x))) continue;
+      if (!G2.fromAffine({ x, y }).isTorsionFree()) return concat(be(x.c1), be(x.c0), be(y.c1), be(y.c0));
+    }
+  }
+
+  it('decodes the same points as noble, including the point at infinity', () => {
+    for (const k of [1n, 2n, 0xdeadbeefn]) {
+      const p1 = G1.BASE.multiply(k);
+      const p2 = G2.BASE.multiply(k);
+      assert.equal(g1FromUncompressed(g1Uncompressed(p1)).equals(p1), true);
+      assert.equal(g2FromUncompressed(bytesToHex(g2Uncompressed(p2))).equals(p2), true);
+      assert.equal(g1FromUncompressed(g1Uncompressed(p1), { checkSubgroup: false }).equals(p1), true);
+      assert.equal(g2FromUncompressed(g2Uncompressed(p2), { checkSubgroup: false }).equals(p2), true);
+    }
+    assert.equal(g1FromUncompressed(g1Uncompressed(G1.ZERO)).equals(G1.ZERO), true);
+    assert.equal(g2FromUncompressed(g2Uncompressed(G2.ZERO)).equals(G2.ZERO), true);
+  });
+
+  it('always rejects points off the curve, even without the subgroup check', () => {
+    const g1 = g1Uncompressed(G1.BASE);
+    g1[95] ^= 1;
+    assert.throws(() => g1FromUncompressed(g1, { checkSubgroup: false }), /G1: point is not on the curve/);
+    const g2 = g2Uncompressed(G2.BASE);
+    g2[191] ^= 1;
+    assert.throws(() => g2FromUncompressed(g2, { checkSubgroup: false }), /G2: point is not on the curve/);
+  });
+
+  it('rejects points outside the subgroup unless the check is skipped', () => {
+    const g1 = g1OffSubgroup();
+    assert.throws(() => g1FromUncompressed(g1), /G1: point is not in the prime-order subgroup/);
+    assert.doesNotThrow(() => g1FromUncompressed(g1, { checkSubgroup: false }));
+    const g2 = g2OffSubgroup();
+    assert.throws(() => g2FromUncompressed(g2), /G2: point is not in the prime-order subgroup/);
+    assert.doesNotThrow(() => g2FromUncompressed(g2, { checkSubgroup: false }));
+  });
+
+  it('rejects bad flags, non-field coordinates and a non-empty infinity', () => {
+    const compressedFlag = g1Uncompressed(G1.BASE);
+    compressedFlag[0] |= 0x80;
+    assert.throws(() => g1FromUncompressed(compressedFlag), /compressed flag set/);
+    const sortFlag = g1Uncompressed(G1.BASE);
+    sortFlag[0] |= 0x20;
+    assert.throws(() => g1FromUncompressed(sortFlag), /sort flag set/);
+    const infinity = g1Uncompressed(G1.ZERO);
+    infinity[95] = 1;
+    assert.throws(() => g1FromUncompressed(infinity), /non-zero point at infinity/);
+    const tooBig = new Uint8Array(96).fill(0x1f);
+    assert.throws(() => g1FromUncompressed(tooBig), /coordinate is not a field element/);
   });
 });

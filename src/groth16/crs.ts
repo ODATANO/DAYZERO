@@ -20,7 +20,21 @@
  * ceremony — see docs/mpc-ceremony-plan.md.
  */
 import { randomBytes } from 'node:crypto';
-import { G1, G2, g1Compress, g2Compress, g1FromCompressed, g2FromCompressed, bytesToHex, type G1Point, type G2Point } from './points';
+import {
+  G1,
+  G2,
+  g1Compress,
+  g2Compress,
+  g1FromCompressed,
+  g2FromCompressed,
+  g1Uncompressed,
+  g2Uncompressed,
+  g1FromUncompressed,
+  g2FromUncompressed,
+  bytesToHex,
+  type G1Point,
+  type G2Point,
+} from './points';
 import type { Proof, VerificationKey } from './verify';
 import {
   assertR1CSShape,
@@ -396,6 +410,8 @@ export interface Groth16ProvingKeyJson {
   kind: 'groth16-proving-key';
   /** Version 2 = radix-2 FFT domain. Version 1 (Lagrange domain {1..m}) is retired. */
   version: 2;
+  /** Point encoding; absent = compressed. Uncompressed keys are twice the size but load without square roots. */
+  encoding?: Groth16PointEncoding;
   r1cs: R1CSJson;
   domainSize: number;
   alphaG1: string;
@@ -410,12 +426,32 @@ export interface Groth16ProvingKeyJson {
   hG1: string[];
 }
 
-export function provingKeyToJson(pk: Groth16ProvingKey): Groth16ProvingKeyJson {
-  const h1 = (p: G1Point) => bytesToHex(g1Compress(p));
-  const h2 = (p: G2Point) => bytesToHex(g2Compress(p));
+export type Groth16PointEncoding = 'compressed' | 'uncompressed';
+
+export interface ProvingKeyToJsonOptions {
+  /** Default 'compressed'. */
+  encoding?: Groth16PointEncoding;
+}
+
+export interface ProvingKeyFromJsonOptions {
+  /**
+   * Default false. True skips the prime-order subgroup check on uncompressed
+   * points. Only for a key from your own setup: a bad point then yields proofs
+   * that fail verification. Compressed keys are always fully checked.
+   */
+  skipSubgroupCheck?: boolean;
+}
+
+export function provingKeyToJson(pk: Groth16ProvingKey, options: ProvingKeyToJsonOptions = {}): Groth16ProvingKeyJson {
+  const encoding = options.encoding ?? 'compressed';
+  if (encoding !== 'compressed' && encoding !== 'uncompressed') throw new Error(`unknown point encoding: ${encoding}`);
+  const uncompressed = encoding === 'uncompressed';
+  const h1 = (p: G1Point) => bytesToHex(uncompressed ? g1Uncompressed(p) : g1Compress(p));
+  const h2 = (p: G2Point) => bytesToHex(uncompressed ? g2Uncompressed(p) : g2Compress(p));
   return {
     kind: 'groth16-proving-key',
     version: 2,
+    ...(uncompressed ? { encoding } : {}),
     r1cs: r1csToJson(pk.r1cs),
     domainSize: pk.domainSize,
     alphaG1: h1(pk.alphaG1),
@@ -431,7 +467,7 @@ export function provingKeyToJson(pk: Groth16ProvingKey): Groth16ProvingKeyJson {
   };
 }
 
-export function provingKeyFromJson(value: unknown): Groth16ProvingKey {
+export function provingKeyFromJson(value: unknown, options: ProvingKeyFromJsonOptions = {}): Groth16ProvingKey {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('proving key must be an object');
   }
@@ -444,6 +480,8 @@ export function provingKeyFromJson(value: unknown): Groth16ProvingKey {
     );
   }
   if (raw.version !== 2) throw new Error('version must be 2');
+  const encoding = raw.encoding ?? 'compressed';
+  if (encoding !== 'compressed' && encoding !== 'uncompressed') throw new Error(`unknown point encoding: ${String(encoding)}`);
   const r1cs = r1csFromJson(raw.r1cs);
   const m = r1cs.constraints.length;
   const { n } = domainSizeFor(m);
@@ -451,13 +489,14 @@ export function provingKeyFromJson(value: unknown): Groth16ProvingKey {
     throw new Error(`domainSize must be ${n} for ${m} constraints, got ${raw.domainSize}`);
   }
 
+  const decode = { checkSubgroup: options.skipSubgroupCheck !== true };
   const p1 = (v: unknown, label: string): G1Point => {
-    if (typeof v !== 'string') throw new Error(`${label} must be compressed G1 hex`);
-    return g1FromCompressed(v);
+    if (typeof v !== 'string') throw new Error(`${label} must be ${encoding} G1 hex`);
+    return encoding === 'uncompressed' ? g1FromUncompressed(v, decode) : g1FromCompressed(v);
   };
   const p2 = (v: unknown, label: string): G2Point => {
-    if (typeof v !== 'string') throw new Error(`${label} must be compressed G2 hex`);
-    return g2FromCompressed(v);
+    if (typeof v !== 'string') throw new Error(`${label} must be ${encoding} G2 hex`);
+    return encoding === 'uncompressed' ? g2FromUncompressed(v, decode) : g2FromCompressed(v);
   };
   const arr1 = (v: unknown, label: string, expected: number): G1Point[] => {
     if (!Array.isArray(v) || v.length !== expected) throw new Error(`${label} must be an array of length ${expected}`);

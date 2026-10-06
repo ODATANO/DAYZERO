@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/npm/@odatano/brand@1/logos/dayzero-logo-on-dark.svg">
+    <img src="https://cdn.jsdelivr.net/npm/@odatano/brand@1/logos/dayzero-logo.svg" alt="DAYZERO" height="84">
+  </picture>
+</p>
+
 # @odatano/dayzero (DAYZERO)
 
 [![Tests](https://github.com/ODATANO/DAYZERO/actions/workflows/test.yaml/badge.svg)](https://github.com/ODATANO/DAYZERO/actions/workflows/test.yaml)
@@ -19,7 +26,10 @@ verification plus Poseidon hashing on BLS12-381, with a hand-written Aiken on-ch
   Cardano Plutus builtins use.
 - **Groth16 CRS setup + prover**: radix-2 FFT domain (coset-FFT quotient,
   `Z(x) = x^n - 1`), secret-free proving keys (toxic waste generated and
-  discarded), multi-core MSM prover via `worker_threads`.
+  discarded), multi-core MSM prover via `worker_threads`. Proving keys can be
+  stored uncompressed (`provingKeyToJson(pk, { encoding: 'uncompressed' })`).
+  Such a key from your own setup loads in under a second with
+  `provingKeyFromJson(json, { skipSubgroupCheck: true })`.
 - **Circuit toolkit**: small R1CS `CircuitBuilder`, Poseidon hash/Merkle
   gadgets, bounded comparators, a reusable field-threshold predicate circuit.
 - **Aiken on-chain verifier** (`contracts/daypass-predicate-policy/`):
@@ -78,6 +88,7 @@ Environment:
 | `DAYZERO_DAYPASS_VALIDATOR_ARTIFACTS` | unset | validator registry JSON served by `/validator` |
 | `DAYZERO_ALLOW_DEV_PROVER` | unset | `1` opts into the INSECURE dev prover when no proving keys are configured |
 | `DAYZERO_PROVER_THREADS` | cores | MSM worker count (`1` = single-threaded) |
+| `DAYZERO_PROVING_KEY_SKIP_SUBGROUP_CHECK` | unset | `1` loads uncompressed proving keys without the subgroup check (fast start); the on-curve check still runs |
 
 Startup refuses footgun configurations: without proving keys the sidecar only
 starts with the explicit `DAYZERO_ALLOW_DEV_PROVER=1` opt-in (never in

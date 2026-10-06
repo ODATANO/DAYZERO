@@ -6,3 +6,5 @@ coverage/
 contracts/*/build/
 # local cross-check port, not part of the release
 contracts/daypass-predicate-pebble/
+# Local notes, never committed
+/local_docs/*
